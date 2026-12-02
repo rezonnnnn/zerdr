@@ -11,7 +11,6 @@ import { agents, terminals, panes, focused, spaces, shared, setShared, run, them
 import { Press } from "./press.js";
 
 const ICONS = "mods/workspace-chrome";
-const BRANCH = "mods/zerdr-header/icons/branch.svg";
 const CARD_PX = 50; // a thread card, as zerdr-sidebar's thread row (ROW_PX)
 // As zerdr-sidebar (keep in step): titles start at the project name's edge; neutral hover and
 // selection fills, the selection with a 1 px inner ring; hairlines instead of full-bleed dividers.
@@ -281,9 +280,11 @@ export default class ThreadsAgents extends View {
     return { out, working };
   }
 
-  // A thread card: the same layout as zerdr-sidebar's thread row (keep the two in step). Top: title
-  // and the spinner. Bottom: the git branch (left), time worked (kept by zerdr-sidebar, shared as
-  // "threads.worked") and the agent harness's logo (right). Machine and project are in the tooltip.
+  // A thread card: the same grid as zerdr-sidebar's thread row (keep the two in step). Top: title
+  // and the spinner. Bottom: where it runs, "machine / project" (left; Working spans machines and
+  // projects with no headers, so the card says it), time worked (kept by zerdr-sidebar, shared as
+  // "threads.worked") and the agent harness's logo (right). The branch is in the tooltip, and the
+  // header's branch chip shows it for the open thread. A remote machine name truncates first; "Local" never does.
   threadRow(t, r) {
     const w = shared("threads.worked")?.[r.tabId];
     const ms = w ? w.acc + (w.since ? Date.now() - w.since : 0) : 0;
@@ -294,19 +295,23 @@ export default class ThreadsAgents extends View {
     // A working thread recedes (muted title) unless it is the one shown.
     const busy = ["working", "agents"].includes(r.phase ?? r.status);
     const prog = r.program?.agent ? r.program : null;
+    const machine = r.space.machine ?? "Local"; // as the header's breadcrumb; "This computer" truncates here
     const glyph = prog?.icon ? (prog.tint ? svg(prog.icon).size(14).text_color(t.idle) : image(prog.icon).size(14)) : null;
     return this.slide.apply(div().id(`ag-${r.key}`), r.key).relative().flex_none().pl(INDENT).pr(8).h(CARD_PX).rounded(8).cursor_pointer()
       .flex().flex_col().justify_center().gap(3)
       .when(!on, (el) => el.hover((s) => s.bg(HOVER)))
-      .tooltip([r.name, `${r.space.machine ?? "This computer"} / ${r.space.name}`, "Focus"].join("\n"))
+      .tooltip([r.name, `${machine} / ${r.space.name}`, r.branch ? `Branch ${r.branch}` : null, "Focus"].filter(Boolean).join("\n"))
       .on_click(() => r.click())
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(busy && !on ? t.dim : t.foreground).child(r.name))
         .child(div().flex_none().child(this.marker(t, r.phase ?? r.status, r.key))))
       .child(h_flex().h(16).items_center().gap(8)
         .child(h_flex().flex_1().min_w(0).items_center().gap(5).text_size(12).text_color(t.idle)
-          .when(Boolean(r.branch), (el) => el.child(svg(BRANCH).size(12).flex_none())
-            .child(div().min_w(0).truncate().child(r.branch))))
+          .child(svg(`${ICONS}/${r.space.machine ? "server" : "monitor"}.svg`).size(12).flex_none())
+          // A remote's name (any length) gives way first; "Local" is short and never cut, so there the project does.
+          .child(r.space.machine ? div().min_w(0).truncate().child(machine) : div().flex_none().child(machine))
+          .child(div().flex_none().text_color(t.input).child("/"))
+          .child(r.space.machine ? div().flex_none().max_w(120).truncate().child(r.space.name) : div().min_w(0).truncate().child(r.space.name)))
         .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(worked)))
         .when(Boolean(prog), (el) => el.child(div().id(`harness-${r.key}`).flex_none().min_w(16).h(16).flex().items_center().justify_center()
           .max_w(110).truncate().text_size(12).text_color(t.idle).tooltip(prog.name)
