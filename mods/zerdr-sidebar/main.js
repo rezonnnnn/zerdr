@@ -1,6 +1,7 @@
-// Threads list, grouped by machine (this computer first, then
-// remotes by name), then project (space order), then three-line thread cards (needs-you first, then
-// newest). Search is shared as "threads.q" so zerdr-agents filters Working too. A project header folds its threads. Working threads show in zerdr-agents.
+// Threads list under machine headers (this computer first, then remotes by name); within a machine,
+// threads stay grouped by project (space order), needs-you first, then newest. Each three-line card
+// names its project, so there are no project headers. Search is shared as "threads.q" so
+// zerdr-agents filters Working too. Working threads show in zerdr-agents.
 // Archive = tab.settle; archived threads sit in a folded "Archived" section at the bottom.
 // Opening one brings it back (Herdr unsettles a shown tab); hover offers Unarchive (tab.unsettle).
 
@@ -239,7 +240,6 @@ export default class ThreadsSidebar extends View {
     this.slide = new Slide(36); // new rows rise one row (36 px) from below
     this.listH = 600;
     this.glide = new Glide(1); // the Agents panel is below
-    try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     try { this.foldedM = new Set(JSON.parse(localStorage.getItem("foldedM") ?? "[]")); } catch { this.foldedM = new Set(); }
     this.hoverHead = null; // the header under the mouse: shows its fold chevron and actions
     this.archivedOpen = localStorage.getItem("archivedOpen") === "1";
@@ -336,12 +336,12 @@ export default class ThreadsSidebar extends View {
     const working = open.filter(busy).sort((a, b) => byGroup(a, b) || byRecent(a, b));
     const done = open.filter((i) => !busy(i)).sort((a, b) => byGroup(a, b) || (b.d.phase === "blocked") - (a.d.phase === "blocked") || byRecent(a, b));
     const archived = items.filter((i) => i.tab.settled).sort((a, b) => (b.tab.settled ?? 0) - (a.tab.settled ?? 0));
-    // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded projects skipped),
+    // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded machines skipped),
     // then Working in the Agents panel's order (zerdr-agents publishes it as "agents.order"),
     // only the threads it draws.
     const rank = new Map((shared("agents.order") ?? []).map((id, n) => [id, n]));
     const shown = (rank.size ? working.filter((i) => rank.has(i.tab.id)) : [...working]).sort((a, b) => (rank.get(a.tab.id) ?? 1e9) - (rank.get(b.tab.id) ?? 1e9));
-    const nav = [...done.filter((i) => !this.folded.has(i.space.id) && !this.foldedM.has(i.space.machine ?? "")), ...shown];
+    const nav = [...done.filter((i) => !this.foldedM.has(i.space.machine ?? "")), ...shown];
     return { working, done, archived, order: [...working, ...done], nav };
   }
 
@@ -431,31 +431,6 @@ export default class ThreadsSidebar extends View {
         if (shut) this.foldedM.delete(m); else this.foldedM.add(m);
         localStorage.setItem("foldedM", JSON.stringify([...this.foldedM]));
       });
-  }
-
-  // Project header: folder icon, name, count; click folds it (kept across restarts). On hover the
-  // icon turns into the fold chevron and the count gives way to "New thread here". Folded, the
-  // chevron stays, and the needs-you marker shows when a thread inside needs you.
-  spaceHead(t, space, n, key, needs) {
-    const shut = this.folded.has(space.id);
-    const hov = this.hoverHead === key;
-    return this.hoverable(this.slide.apply(div().id(`hs-${space.id}`), key), key).relative().flex_none().my(2).h(28).px(8).rounded(6)
-      .flex().items_center().gap(6).cursor_pointer()
-      .hover((s) => s.bg(HOVER))
-      .tooltip(shut ? "Show threads" : "Hide threads")
-      .on_click((_e, cx) => {
-        if (shut) this.folded.delete(space.id); else this.folded.add(space.id);
-        localStorage.setItem("folded", JSON.stringify([...this.folded]));
-        cx.notify();
-      })
-      .child(div().size(14).flex_none().flex().items_center().justify_center().text_color(hov ? t.muted : t.idle)
-        .child(hov || shut ? svg(`${ICONS}/${shut ? "chevron-right" : "chevron-down"}.svg`).size(12) : svg(`${ICONS}/folder.svg`).size(13)))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(hov ? t.foreground : t.muted).child(space.name))
-      .when(shut && Boolean(needs), (el) => el.child(div().tooltip("A thread in here needs you").child(this.marker(t, "blocked", `fold-${space.id}`))))
-      .child(div().min_w(16).h(22).flex_none().flex().items_center().justify_center()
-        .child(hov ? this.hbtn(`new-in-${space.id}`, "square-pen", "New thread here",
-          () => openOverlay({ mod: "zerdr-new-thread", kind: "dialog", width: 540, height: 400, props: { space: space.id } }), 22)
-          : div().text_size(12).text_color(t.idle).child(String(n))));
   }
 
   archivedHead(t, n, key) {
@@ -577,22 +552,18 @@ export default class ThreadsSidebar extends View {
     if (this.filter !== filter) this.slide.reset();
     this.filter = filter;
     // Working threads are listed once, in the Agents panel (zerdr-agents); this list is the rest,
-    // under machine and project headers, then the Archived section (folded by default).
+    // under machine headers (each card names its project; a machine's threads stay grouped by
+    // project), then the Archived section (folded by default).
     const plan = [];
-    let lastM = null, lastS = null;
+    let lastM = null;
     for (const i of done) {
       const mk = `m:${i.space.machine ?? ""}`;
       if (mk !== lastM) {
-        lastM = mk; lastS = null;
+        lastM = mk;
         plan.push({ key: mk, head: "m", machine: i.space.machine ?? null, n: done.filter((x) => (x.space.machine ?? "") === (i.space.machine ?? "")).length });
       }
       if (this.foldedM.has(i.space.machine ?? "")) continue; // a folded machine keeps only its header
-      if (i.space.id !== lastS) {
-        lastS = i.space.id;
-        const mine = done.filter((x) => x.space.id === i.space.id);
-        plan.push({ key: `s:${i.space.id}`, head: "s", space: i.space, n: mine.length, needs: mine.some((x) => x.d.phase === "blocked") });
-      }
-      if (!this.folded.has(i.space.id)) plan.push({ key: i.tab.id, item: i });
+      plan.push({ key: i.tab.id, item: i });
     }
     if (archived.length) {
       plan.push({ key: "a:head", head: "a", n: archived.length });
@@ -600,10 +571,9 @@ export default class ThreadsSidebar extends View {
     }
     this.slide.plan(plan.map((p) => p.key), 4, cx); // rows and headers carry my(2)
     // Dock: size the block to its rows' measured heights (estimates until measured), each with my(2).
-    const est = (p) => this.slide.h.get(p.key) ?? (p.head === "s" ? 28 : p.head ? 26 : ROW_PX);
+    const est = (p) => this.slide.h.get(p.key) ?? (p.head ? 26 : ROW_PX);
     this.fit(HEAD_PX + LIST_PAD + plan.reduce((n, p) => n + est(p) + 4, 0));
     const rows = plan.map((p) => p.head === "m" ? this.machineHead(t, p.machine, p.n, p.key)
-      : p.head === "s" ? this.spaceHead(t, p.space, p.n, p.key, p.needs)
       : p.head === "a" ? this.archivedHead(t, p.n, p.key) : this.row(t, p.item, shownTab));
     if (q && !order.length && !archived.length) {
       rows.length = 0;
