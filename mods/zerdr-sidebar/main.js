@@ -1,6 +1,7 @@
-// Threads list, grouped by machine (this computer first, then
-// remotes by name), then project (space order), then two-line thread rows (needs-you first, then
-// newest). Search is shared as "threads.q" so zerdr-agents filters Working too. A project header folds its threads. Working threads show in zerdr-agents.
+// Threads list under machine headers (this computer first, then remotes by name); within a machine,
+// threads stay grouped by project (space order), needs-you first, then newest. Each three-line card
+// names its project, so there are no project headers. Search is shared as "threads.q" so
+// zerdr-agents filters Working too. Working threads show in zerdr-agents.
 // Archive = tab.settle; archived threads sit in a folded "Archived" section at the bottom.
 // Opening one brings it back (Herdr unsettles a shown tab); hover offers Unarchive (tab.unsettle).
 
@@ -10,11 +11,38 @@ import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgent
 import { Press } from "./press.js";
 
 const ICONS = "mods/workspace-chrome";
-const BRANCH = "mods/zerdr-header/icons/branch.svg";
-const ROW_PX = 50; // a thread row: two lines (title / branch + harness)
-// One grid: a thread's title starts where its project's name does (header px 8 + 14 icon + 6 gap),
-// and the unread dot sits in that indent. Every marker, logo and count shares the 16 px right column.
-const INDENT = 28;
+const ROW_PX = 66; // a thread card: three lines (project / title / machine + harness), as zerdr-agents' CARD_PX
+// One grid: a card's title and tiles share its left edge (14 px padding, where the unread dot sits); the tiles' names
+// start at INDENT. Every marker, logo and count shares the 16 px right column.
+const INDENT = 35;
+// A name's tile: a 16 px rounded square, solid. A project's is a muted hue fixed by the name (same
+// project, same colour, in every list) with its first letter in `chrome`, like an avatar. A machine's
+// is grey with its icon in `chrome` (monitor for this computer, server for a remote), so colour marks
+// projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
+// zerdr-sidebar and zerdr-agents keep identical copies.
+const HUES = ["#7F9BD8", "#A08CD6", "#CC8FA0", "#7FB0D6", "#BE8FC6", "#D49C8E"];
+const TILE_INK = "#141416"; // chrome: the letter and icon read as cut out of the tile
+function tile(name, icon) {
+  const s = String(name ?? "");
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  const box = div().size(16).flex_none().rounded(5).flex().items_center().justify_center();
+  if (icon) return box.bg("#8A8F98").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color(TILE_INK));
+  const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
+  return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
+}
+// A card's project line: the project, then where the thread's folder sits inside it, as the last
+// two folder levels ("Hub / PORTER / docs", "Hub / … / api / src"). Just the project when the thread
+// runs at the project's root or outside it (a worktree). zerdr-sidebar and zerdr-agents keep copies.
+function crumbs(name, root, cwd) {
+  const parts = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean);
+  const r = parts(root), c = parts(cwd);
+  if (!r.length || c.length <= r.length || r.some((x, i) => x.toLowerCase() !== c[i].toLowerCase())) return name;
+  const rest = c.slice(r.length);
+  return [name, ...(rest.length > 2 ? ["…", ...rest.slice(-2)] : rest)].join(" / ");
+}
+const ICON_GUTTER = 21; // a card's left edge sits this far left of INDENT: its title starts there, flush with
+// the tiles, and the tiles' names start at INDENT (zerdr-agents keeps the same)
 // Neutral fills over `chrome`: hover, and the shown thread's selection (with a 1 px inner ring).
 // HOVER_FILL / SEL_FILL are the same fills flattened, for the gradient under the hover actions.
 const HOVER = "#FFFFFF08", SEL = "#FFFFFF0F", RING = "#FFFFFF0A", HAIR = "#FFFFFF0F";
@@ -212,7 +240,6 @@ export default class ThreadsSidebar extends View {
     this.slide = new Slide(36); // new rows rise one row (36 px) from below
     this.listH = 600;
     this.glide = new Glide(1); // the Agents panel is below
-    try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     try { this.foldedM = new Set(JSON.parse(localStorage.getItem("foldedM") ?? "[]")); } catch { this.foldedM = new Set(); }
     this.hoverHead = null; // the header under the mouse: shows its fold chevron and actions
     this.archivedOpen = localStorage.getItem("archivedOpen") === "1";
@@ -309,12 +336,12 @@ export default class ThreadsSidebar extends View {
     const working = open.filter(busy).sort((a, b) => byGroup(a, b) || byRecent(a, b));
     const done = open.filter((i) => !busy(i)).sort((a, b) => byGroup(a, b) || (b.d.phase === "blocked") - (a.d.phase === "blocked") || byRecent(a, b));
     const archived = items.filter((i) => i.tab.settled).sort((a, b) => (b.tab.settled ?? 0) - (a.tab.settled ?? 0));
-    // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded projects skipped),
+    // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded machines skipped),
     // then Working in the Agents panel's order (zerdr-agents publishes it as "agents.order"),
     // only the threads it draws.
     const rank = new Map((shared("agents.order") ?? []).map((id, n) => [id, n]));
     const shown = (rank.size ? working.filter((i) => rank.has(i.tab.id)) : [...working]).sort((a, b) => (rank.get(a.tab.id) ?? 1e9) - (rank.get(b.tab.id) ?? 1e9));
-    const nav = [...done.filter((i) => !this.folded.has(i.space.id) && !this.foldedM.has(i.space.machine ?? "")), ...shown];
+    const nav = [...done.filter((i) => !this.foldedM.has(i.space.machine ?? "")), ...shown];
     return { working, done, archived, order: [...working, ...done], nav };
   }
 
@@ -342,7 +369,7 @@ export default class ThreadsSidebar extends View {
       for (const t of all) if (t.parent && own.has(t.parent) && !own.has(t.address) && t.state === "live") { own.add(t.address); subs++; grew = true; }
     }
     const branch = lead?.branch ?? mine.find((p) => p.branch)?.branch ?? null;
-    return { title, preview, live: live && live !== title ? live : null, program: lead?.program ?? null, branch, subs, phase: phase(tab, allPanes, all) };
+    return { title, preview, cwd: lead?.cwd ?? null, live: live && live !== title ? live : null, program: lead?.program ?? null, branch, subs, phase: phase(tab, allPanes, all) };
   }
 
   // Shape and colour, never colour alone, the same in every list (zerdr-agents keeps a copy):
@@ -406,31 +433,6 @@ export default class ThreadsSidebar extends View {
       });
   }
 
-  // Project header: folder icon, name, count; click folds it (kept across restarts). On hover the
-  // icon turns into the fold chevron and the count gives way to "New thread here". Folded, the
-  // chevron stays, and the needs-you marker shows when a thread inside needs you.
-  spaceHead(t, space, n, key, needs) {
-    const shut = this.folded.has(space.id);
-    const hov = this.hoverHead === key;
-    return this.hoverable(this.slide.apply(div().id(`hs-${space.id}`), key), key).relative().flex_none().my(2).h(28).px(8).rounded(6)
-      .flex().items_center().gap(6).cursor_pointer()
-      .hover((s) => s.bg(HOVER))
-      .tooltip(shut ? "Show threads" : "Hide threads")
-      .on_click((_e, cx) => {
-        if (shut) this.folded.delete(space.id); else this.folded.add(space.id);
-        localStorage.setItem("folded", JSON.stringify([...this.folded]));
-        cx.notify();
-      })
-      .child(div().size(14).flex_none().flex().items_center().justify_center().text_color(hov ? t.muted : t.idle)
-        .child(hov || shut ? svg(`${ICONS}/${shut ? "chevron-right" : "chevron-down"}.svg`).size(12) : svg(`${ICONS}/folder.svg`).size(13)))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(hov ? t.foreground : t.muted).child(space.name))
-      .when(shut && Boolean(needs), (el) => el.child(div().tooltip("A thread in here needs you").child(this.marker(t, "blocked", `fold-${space.id}`))))
-      .child(div().min_w(16).h(22).flex_none().flex().items_center().justify_center()
-        .child(hov ? this.hbtn(`new-in-${space.id}`, "square-pen", "New thread here",
-          () => openOverlay({ mod: "zerdr-new-thread", kind: "dialog", width: 540, height: 400, props: { space: space.id } }), 22)
-          : div().text_size(12).text_color(t.idle).child(String(n))));
-  }
-
   archivedHead(t, n, key) {
     const open = this.archivedOpen;
     return this.section(t, "ha-archived", key, "Archived", n, !open,
@@ -440,10 +442,11 @@ export default class ThreadsSidebar extends View {
       }).mt(10);
   }
 
-  // Two lines on one grid. Top: title (13 px medium, from the project name's edge) and the state
-  // marker in the shared right column, level with the Working cards' spinners. Bottom: the git
-  // branch, time worked and the harness logo, a step fainter. Machine and project are said once, in
-  // the headers above. Unread (a new ask, or finished and not opened) is a blue dot in the indent,
+  // Three lines on one grid, the same card as zerdr-agents' Working cards (keep the two in step):
+  // the project (its tile); the title (13 px medium, from the project name's edge) and the state
+  // marker in the shared right column; the machine (its tile; this computer is "Local"),
+  // time worked and the harness logo. The title is flush with the tiles; their names start at INDENT. The branch is in the
+  // tooltip, and the header's branch chip shows it for the open thread. Unread (a new ask, or finished and not opened) is a blue dot in the indent,
   // never a bolder title, so nothing reflows when it is read; the marker fades to 50% once seen.
   // Hover lays Rename / Archive over the row's right end on a gradient of the row's own fill, so
   // the title tucks under without a hard edge and nothing re-truncates.
@@ -452,7 +455,7 @@ export default class ThreadsSidebar extends View {
     const on = tab.id === shownTab;
     const hover = this.hovered === tab.id;
     const unseen = tab.status === "done";
-    const where = `${space.machine ?? "This computer"} / ${space.name}`;
+    const machine = space.machine ?? "Local"; // as the header's breadcrumb
     const done = () => { this.hovered = null; };
     const ms = workedMs(this.worked[tab.id]);
     const ask = d.phase === "blocked" && this.seenAsk[tab.id] !== (tab.changed_at ?? 0);
@@ -460,18 +463,20 @@ export default class ThreadsSidebar extends View {
     const mark = d.phase === "blocked" || d.phase === "done" ? d.phase : null;
     const tip = d.phase === "blocked" ? `Needs you · ${fmtAgo(tab.changed_at)}` : ms ? `Last active ${fmtAgo(tab.changed_at)}` : "Not started";
     const btn = (id, icon, label, cmd) => this.hbtn(id, icon, label, (cx) => { run(cmd, { id: tab.id }); done(); cx.notify(); }, 22);
-    return this.slide.apply(div().id(`th-${tab.id}`), tab.id).relative().flex_none().my(2).pl(INDENT).pr(8).h(ROW_PX).rounded(8)
+    return this.slide.apply(div().id(`th-${tab.id}`), tab.id).relative().flex_none().my(2).pl(INDENT - ICON_GUTTER).pr(8).h(ROW_PX).rounded(8)
       .flex().flex_col().justify_center().gap(3).cursor_pointer()
       .when(!on, (el) => el.hover((s) => s.bg(HOVER)))
-      .tooltip([d.title, where, PHASE_TIP[d.phase], tip].filter(Boolean).join("\n"))
+      .tooltip([d.title, `${machine} / ${space.name}`, d.branch ? `Branch ${d.branch}` : null, PHASE_TIP[d.phase], tip].filter(Boolean).join("\n"))
       .on_hover((h, cx) => {
         if (h) this.hovered = tab.id;
         else if (this.hovered === tab.id) this.hovered = null;
         cx.notify();
       })
       .on_click(() => this.select(space, tab))
-      .child(div().id(`unread-${tab.id}`).absolute().left(11).top(13).size(6).rounded_full().bg(t.accent)
+      // Unread: the blue dot in the card's 14 px left padding, level with the title.
+      .child(div().id(`unread-${tab.id}`).absolute().left(4).top(30).size(6).rounded_full().bg(t.accent)
         .opacity(fresh ? 1 : 0).transition("opacity", { duration: 600, easing: "ease-out" }))
+      .child(this.meta(t, crumbs(space.name, space.folder, d.cwd)))
       .child(h_flex().items_center().gap(8)
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium()
         .text_color(on || fresh ? t.foreground : t.muted)
@@ -481,7 +486,7 @@ export default class ThreadsSidebar extends View {
         .tooltip(d.phase === "blocked" ? (ask ? "Needs you" : "Needs you · seen") : unseen ? "Finished · not opened yet" : "Finished · seen")
         .child(this.marker(t, mark, tab.id)))))
       .child(h_flex().h(16).items_center().gap(8)
-        .child(this.branch(t, d))
+        .child(this.meta(t, machine, space.machine ? "server" : "monitor").flex_1().min_w(0))
         .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(fmtWorked(ms))))
         .child(this.harness(t, d, tab.id)))
       // The gradient is painted, and paint ignores rounded clipping, so it is inset 4 px from the
@@ -505,11 +510,11 @@ export default class ThreadsSidebar extends View {
       .child(prog.icon ? glyph : prog.name);
   }
 
-  // Bottom line, left: branch icon + branch (empty when the thread is on none).
-  branch(t, d) {
-    return h_flex().flex_1().min_w(0).items_center().gap(5).text_size(12).text_color(t.idle)
-      .when(Boolean(d.branch), (el) => el.child(svg(BRANCH).size(12).flex_none())
-        .child(div().min_w(0).truncate().child(d.branch)));
+  // A meta line (project, machine): its tile at the card's edge, 12 px `idle` text from INDENT.
+  meta(t, text, icon) {
+    return h_flex().h(16).items_center()
+      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
   }
 
   rail(t, items, shownTab) {
@@ -547,22 +552,18 @@ export default class ThreadsSidebar extends View {
     if (this.filter !== filter) this.slide.reset();
     this.filter = filter;
     // Working threads are listed once, in the Agents panel (zerdr-agents); this list is the rest,
-    // under machine and project headers, then the Archived section (folded by default).
+    // under machine headers (each card names its project; a machine's threads stay grouped by
+    // project), then the Archived section (folded by default).
     const plan = [];
-    let lastM = null, lastS = null;
+    let lastM = null;
     for (const i of done) {
       const mk = `m:${i.space.machine ?? ""}`;
       if (mk !== lastM) {
-        lastM = mk; lastS = null;
+        lastM = mk;
         plan.push({ key: mk, head: "m", machine: i.space.machine ?? null, n: done.filter((x) => (x.space.machine ?? "") === (i.space.machine ?? "")).length });
       }
       if (this.foldedM.has(i.space.machine ?? "")) continue; // a folded machine keeps only its header
-      if (i.space.id !== lastS) {
-        lastS = i.space.id;
-        const mine = done.filter((x) => x.space.id === i.space.id);
-        plan.push({ key: `s:${i.space.id}`, head: "s", space: i.space, n: mine.length, needs: mine.some((x) => x.d.phase === "blocked") });
-      }
-      if (!this.folded.has(i.space.id)) plan.push({ key: i.tab.id, item: i });
+      plan.push({ key: i.tab.id, item: i });
     }
     if (archived.length) {
       plan.push({ key: "a:head", head: "a", n: archived.length });
@@ -570,10 +571,9 @@ export default class ThreadsSidebar extends View {
     }
     this.slide.plan(plan.map((p) => p.key), 4, cx); // rows and headers carry my(2)
     // Dock: size the block to its rows' measured heights (estimates until measured), each with my(2).
-    const est = (p) => this.slide.h.get(p.key) ?? (p.head === "s" ? 28 : p.head ? 26 : ROW_PX);
+    const est = (p) => this.slide.h.get(p.key) ?? (p.head ? 26 : ROW_PX);
     this.fit(HEAD_PX + LIST_PAD + plan.reduce((n, p) => n + est(p) + 4, 0));
     const rows = plan.map((p) => p.head === "m" ? this.machineHead(t, p.machine, p.n, p.key)
-      : p.head === "s" ? this.spaceHead(t, p.space, p.n, p.key, p.needs)
       : p.head === "a" ? this.archivedHead(t, p.n, p.key) : this.row(t, p.item, shownTab));
     if (q && !order.length && !archived.length) {
       rows.length = 0;
