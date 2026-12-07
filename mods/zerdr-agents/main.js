@@ -10,6 +10,15 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, shared, setShared, run, theme, props, layout } from "herdr";
 import { Press } from "./press.js";
 
+// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
+// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
+// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
+// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+const machineName = (m) => {
+  const n = shared("zerdr.machineNames");
+  return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
+
 const ICONS = "mods/workspace-chrome";
 const CARD_PX = 66; // a Working card: project / title / machine (three lines)
 // As zerdr-sidebar (keep in step): titles start at the project name's edge; neutral hover and
@@ -309,7 +318,7 @@ export default class ThreadsAgents extends View {
 
   // A Working card, the same three rows as zerdr-sidebar's thread card (title flush with the
   // tiles; their names start at INDENT): the project (its tile); the title and the spinner; where it runs (its tile;
-  // this computer is "Local"), time worked (kept by zerdr-sidebar, shared as "threads.worked") and the harness logo.
+  // machineName()), time worked (kept by zerdr-sidebar, shared as "threads.worked") and the harness logo.
   // Working has no machine or project headers, so the card names them. The branch is in the
   // tooltip, and the header's branch chip shows it for the open thread.
   threadRow(t, r) {
@@ -322,7 +331,7 @@ export default class ThreadsAgents extends View {
     // A working thread recedes (muted title) unless it is the one shown.
     const busy = ["working", "agents"].includes(r.phase ?? r.status);
     const prog = r.program?.agent ? r.program : null;
-    const machine = r.space.machine ?? "Local"; // as the header's breadcrumb
+    const machine = machineName(r.space.machine); // the same name in every window
     const glyph = prog?.icon ? (prog.tint ? svg(prog.icon).size(14).text_color(t.idle) : image(prog.icon).size(14)) : null;
     // A meta line: its tile at the card's edge, text from INDENT.
     const meta = (text, icon) => h_flex().h(16).items_center()

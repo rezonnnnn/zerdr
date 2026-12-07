@@ -21,6 +21,15 @@ import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, spaces, knownAgents, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
 import SEED from "./projects.seed.js";
 
+// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
+// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
+// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
+// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+const machineName = (m) => {
+  const n = shared("zerdr.machineNames");
+  return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
+
 const KNOWN = "zerdr-new-thread.agents";
 const ICONS = "mods/workspace-chrome";
 const SHELL = { key: "shell", name: "Shell", icon: "icons/shell.svg", tint: true, run: null, installed: true };
@@ -309,7 +318,7 @@ export default class NewThread extends View {
       const alias = p.aliases.filter((n) => n !== p.name)[0];
       return state(h_flex().id(`project-${p.id}`).relative().h(32).px(8).gap(9).flex_none().items_center().rounded(7), on, !onAgents)
         .text_color(on ? t.foreground : t.muted).font_medium().cursor_pointer()
-        .tooltip(p.kind === "saved" ? `${p.folder}\nNot open: starting opens its space on ${p.machine ?? "this computer"}` : p.folder ?? p.name)
+        .tooltip(p.kind === "saved" ? `${p.folder}\nNot open: starting opens its space on ${machineName(p.machine)}` : p.folder ?? p.name)
         .on_click((_e, cx) => {
           if (on && !onAgents) { this.start(cx, p); return; }
           this.at = i; this.zone = "projects"; this.refocus(); this.follow(cx); cx.notify();
@@ -324,7 +333,7 @@ export default class NewThread extends View {
     const head = (m, n) => h_flex().id(`head-${m ?? "here"}`).flex_none().h(28).pt(6).px(8).gap(6).items_center()
       .text_size(12).font_medium().text_color(t.idle)
       .child(svg(`${ICONS}/${m ? "server" : "monitor"}.svg`).size(12).flex_none())
-      .child(div().truncate().child(m ?? "This computer"))
+      .child(div().truncate().child(machineName(m)))
       .child(div().flex_none().text_color("#4b4d53").child(String(n)));
 
     const drawn = [];
@@ -347,7 +356,7 @@ export default class NewThread extends View {
     const rail = v_flex().w(172).flex_none().min_h(0).pt(2)
       .child(h_flex().flex_none().h(24).px(8).gap(5).items_center().text_size(12).font_medium().text_color(t.idle)
         .child("Agent")
-        .when(Boolean(this.machine), (el) => el.child("·").child(div().truncate().text_color(t.dim).child(`on ${this.machine}`))))
+        .when(Boolean(this.machine), (el) => el.child("·").child(div().truncate().text_color(t.dim).child(`on ${machineName(this.machine)}`))))
       .child(v_flex().id("agents").track_scroll(this.railScroll).flex_1().min_h(0).gap(1).overflow_y_scrollbar()
         .children(choices.map(agentRow))
         .when(this.agents.length === 0, (el) => el.child(div().px(8).py(6).text_size(12).text_color(t.idle)
@@ -379,7 +388,7 @@ export default class NewThread extends View {
       : v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().min_w(0).gap(6).items_center().text_size(12).text_color(t.dim)
           .child(svg(`${ICONS}/${target.machine ? "server" : "monitor"}.svg`).size(12).flex_none())
-          .child(div().flex_none().child(target.machine ?? "This computer")).child(sep())
+          .child(div().flex_none().child(machineName(target.machine))).child(sep())
           .child(div().min_w(0).truncate().font_medium().text_color(t.foreground).child(target.name))
           .when(wtOn, (el) => el.child(sep()).child(div().flex_none().text_color(t.foreground).child("new worktree"))))
         .child(div().truncate().text_size(11).text_color("#4b4d53")

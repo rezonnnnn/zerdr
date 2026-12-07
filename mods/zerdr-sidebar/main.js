@@ -7,8 +7,17 @@
 
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc } from "herdr";
+import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc, exec, readTextFile, home } from "herdr";
 import { Press } from "./press.js";
+
+// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
+// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
+// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
+// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+const machineName = (m) => {
+  const n = shared("zerdr.machineNames");
+  return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
 
 const ICONS = "mods/workspace-chrome";
 const ROW_PX = 66; // a thread card: three lines (project / title / machine + harness), as zerdr-agents' CARD_PX
@@ -255,6 +264,27 @@ export default class ThreadsSidebar extends View {
     this.scanBg(cx);
     // keys.json: "zerdr-sidebar.next" / ".prev" walk the list exactly as it is drawn.
     cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "next" || c === "prev") this.cycle(c === "next" ? 1 : -1); } });
+    // Machine names: read once now, again every 5 min (a renamed machine, a new remote).
+    cx.spawn(async () => this.loadMachineNames());
+    cx.timer.every(300000, (cx) => { cx.spawn(async () => this.loadMachineNames()); });
+  }
+
+  // Resolve ~/.claude/setup/machines.json (hostname -> name) for this machine (its hostname) and each
+  // remote (its hc host), and share the result as "zerdr.machineNames" when it changed.
+  async loadMachineNames() {
+    let file;
+    try { file = JSON.parse(await readTextFile(`${home()}/.claude/setup/machines.json`)); } catch { return; }
+    const names = {};
+    for (const [k, v] of Object.entries(file ?? {})) names[k.toLowerCase()] = v;
+    const short = (h) => String(h ?? "").trim().toLowerCase().split(".")[0];
+    const host = await exec("hostname", []).then((r) => short(r.stdout), () => "");
+    const remote = {};
+    try {
+      const ls = JSON.parse((await exec("hc", ["machine", "ls", "--json"])).stdout);
+      for (const m of ls.machines ?? []) if (names[short(m.host)]) remote[m.name] = names[short(m.host)];
+    } catch { /* no hc: remotes keep their labels */ }
+    const next = { local: names[host] ?? null, remote };
+    if (JSON.stringify(next) !== JSON.stringify(shared("zerdr.machineNames"))) setShared("zerdr.machineNames", next);
   }
 
   // One pass at a time; shares "threads.bg" only when it changed. A thread still working is
@@ -426,8 +456,8 @@ export default class ThreadsSidebar extends View {
   machineHead(t, machine, n, key) {
     const m = machine ?? "";
     const shut = this.foldedM.has(m);
-    return this.section(t, `hm-${key}`, key, machine ?? "This computer", n, shut,
-      machine ? `Remote machine: ${machine}` : "This computer", () => {
+    return this.section(t, `hm-${key}`, key, machineName(machine), n, shut,
+      machine ? `Remote machine: ${machineName(machine)}` : `${machineName(null)} (this machine)`, () => {
         if (shut) this.foldedM.delete(m); else this.foldedM.add(m);
         localStorage.setItem("foldedM", JSON.stringify([...this.foldedM]));
       });
@@ -444,7 +474,7 @@ export default class ThreadsSidebar extends View {
 
   // Three lines on one grid, the same card as zerdr-agents' Working cards (keep the two in step):
   // the project (its tile); the title (13 px medium, from the project name's edge) and the state
-  // marker in the shared right column; the machine (its tile; this computer is "Local"),
+  // marker in the shared right column; the machine (its tile and machineName()),
   // time worked and the harness logo. The title is flush with the tiles; their names start at INDENT. The branch is in the
   // tooltip, and the header's branch chip shows it for the open thread. Unread (a new ask, or finished and not opened) is a blue dot in the indent,
   // never a bolder title, so nothing reflows when it is read; the marker fades to 50% once seen.
@@ -455,7 +485,7 @@ export default class ThreadsSidebar extends View {
     const on = tab.id === shownTab;
     const hover = this.hovered === tab.id;
     const unseen = tab.status === "done";
-    const machine = space.machine ?? "Local"; // as the header's breadcrumb
+    const machine = machineName(space.machine); // the same name in every window
     const done = () => { this.hovered = null; };
     const ms = workedMs(this.worked[tab.id]);
     const ask = d.phase === "blocked" && this.seenAsk[tab.id] !== (tab.changed_at ?? 0);
