@@ -9,6 +9,15 @@ import { h_flex } from "gpui-base";
 import { spaces, panes, focused, run, theme, window, shared, layout, home, notify } from "herdr";
 import { Press } from "./press.js";
 
+// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
+// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
+// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
+// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+const machineName = (m) => {
+  const n = shared("zerdr.machineNames");
+  return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -119,7 +128,7 @@ export default class ThreadHeader extends View {
       // Breadcrumb on one baseline; the branch chip centres on it. The title click renames the tab (herdr asks for the name).
       .child(h_flex().id("heading").flex_shrink_1().min_w(0).gap(8).items_center()
         .when(Boolean(space), (el) => el.child(h_flex().flex_none().gap(8).items_baseline().text_size(18).font_medium().text_color(t.dim)
-          .child(space.machine ?? "Local").child(div().text_color(t.idle).child("/"))
+          .child(machineName(space.machine)).child(div().text_color(t.idle).child("/"))
           .child(div().max_w(200).truncate().child(space.name)).child(div().text_color(t.idle).child("/"))))
         .when(Boolean(tab), (el) => el.child(div().id("title").flex_shrink_1().min_w(0).max_w(420).truncate().px(4).ml(-4).rounded(6)
           .text_size(18).font_semibold().text_color(t.foreground).hover((s) => s.bg(t.raised))
