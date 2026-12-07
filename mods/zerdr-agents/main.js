@@ -10,13 +10,19 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, shared, setShared, run, theme, props, layout } from "herdr";
 import { Press } from "./press.js";
 
-// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
-// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
-// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
-// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+// A machine's display name and colour, the same in every window: ~/.claude/setup/machines.json maps
+// hostnames to { name, color } ({ "my-host": { "name": "Work Laptop", "color": "#0F4C5C" } }; a bare
+// string is just the name). zerdr-sidebar resolves it and shares "zerdr.machineNames" ({ local,
+// localColor, remote: { hc label: name }, colors: { hc label: color } }). Without the file: "This
+// computer" here, the hc label for a remote, and a grey tile. zerdr-sidebar, zerdr-agents, zerdr-header
+// and zerdr-new-thread keep identical copies of machineName; the first two also of machineColor.
 const machineName = (m) => {
   const n = shared("zerdr.machineNames");
   return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
+const machineColor = (m) => {
+  const n = shared("zerdr.machineNames");
+  return (m ? n?.colors?.[m] : n?.localColor) ?? null;
 };
 
 const ICONS = "mods/workspace-chrome";
@@ -26,17 +32,17 @@ const CARD_PX = 66; // a Working card: project / title / machine (three lines)
 const INDENT = 35;
 // A name's tile: a 16 px rounded square, solid. A project's is a dark hue fixed by the name (same
 // project, same colour, in every list), near black, with its first letter in white, like an avatar.
-// A machine's is dark grey with a light icon (monitor for this computer, server for a remote), so colour
-// marks projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
+// A machine's is its own colour from machines.json (dark grey without one) with a light icon
+// (monitor for this computer, server for a remote). The hues stay clear of the state colours (teal working, amber needs you, green done).
 // zerdr-sidebar and zerdr-agents keep identical copies.
 const HUES = ["#0B2A6B", "#5A0F1E", "#3A0E4F", "#0E3B2E", "#4A2600", "#1D1D5C"];
 const TILE_INK = "#FFFFFF"; // the letter and icon, white on the dark tile
-function tile(name, icon) {
+function tile(name, icon, color) {
   const s = String(name ?? "");
   let h = 0;
   for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0;
   const box = div().size(16).flex_none().rounded(5).flex().items_center().justify_center();
-  if (icon) return box.bg("#2E3036").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color("#C9CCD2"));
+  if (icon) return box.bg(color ?? "#2E3036").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color("#C9CCD2"));
   const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
   return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
 }
@@ -334,8 +340,8 @@ export default class ThreadsAgents extends View {
     const machine = machineName(r.space.machine); // the same name in every window
     const glyph = prog?.icon ? (prog.tint ? svg(prog.icon).size(14).text_color(t.idle) : image(prog.icon).size(14)) : null;
     // A meta line: its tile at the card's edge, text from INDENT.
-    const meta = (text, icon) => h_flex().h(16).items_center()
-      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon)))
+    const meta = (text, icon, color) => h_flex().h(16).items_center()
+      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon, color)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
     return this.slide.apply(div().id(`ag-${r.key}`), r.key).relative().flex_none().pl(INDENT - ICON_GUTTER).pr(8).h(CARD_PX).rounded(8).cursor_pointer()
       .flex().flex_col().justify_center().gap(3)
@@ -347,7 +353,7 @@ export default class ThreadsAgents extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(busy && !on ? t.dim : t.foreground).child(r.name))
         .child(div().flex_none().child(this.marker(t, r.phase ?? r.status, r.key))))
       .child(h_flex().h(16).items_center().gap(8)
-        .child(meta(machine, r.space.machine ? "server" : "monitor").flex_1().min_w(0))
+        .child(meta(machine, r.space.machine ? "server" : "monitor", machineColor(r.space.machine)).flex_1().min_w(0))
         .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(worked)))
         .when(Boolean(prog), (el) => el.child(div().id(`harness-${r.key}`).flex_none().min_w(16).h(16).flex().items_center().justify_center()
           .max_w(110).truncate().text_size(12).text_color(t.idle).tooltip(prog.name)

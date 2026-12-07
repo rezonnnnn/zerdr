@@ -21,10 +21,12 @@ import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, spaces, knownAgents, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
 import SEED from "./projects.seed.js";
 
-// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
-// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
-// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
-// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+// A machine's display name and colour, the same in every window: ~/.claude/setup/machines.json maps
+// hostnames to { name, color } ({ "my-host": { "name": "Work Laptop", "color": "#0F4C5C" } }; a bare
+// string is just the name). zerdr-sidebar resolves it and shares "zerdr.machineNames" ({ local,
+// localColor, remote: { hc label: name }, colors: { hc label: color } }). Without the file: "This
+// computer" here, the hc label for a remote, and a grey tile. zerdr-sidebar, zerdr-agents, zerdr-header
+// and zerdr-new-thread keep identical copies of machineName; the first two also of machineColor.
 const machineName = (m) => {
   const n = shared("zerdr.machineNames");
   return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";

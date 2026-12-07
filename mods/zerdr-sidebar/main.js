@@ -10,13 +10,19 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc, exec, readTextFile, home } from "herdr";
 import { Press } from "./press.js";
 
-// A machine's display name, the same in every window: ~/.claude/setup/machines.json maps hostnames
-// to names ({ "my-host": "Work Laptop" }); zerdr-sidebar resolves it and shares "zerdr.machineNames"
-// ({ local, remote: { hc label: name } }). Without the file: "This computer" here, the hc label for a
-// remote. zerdr-sidebar, zerdr-agents, zerdr-header and zerdr-new-thread keep identical copies.
+// A machine's display name and colour, the same in every window: ~/.claude/setup/machines.json maps
+// hostnames to { name, color } ({ "my-host": { "name": "Work Laptop", "color": "#0F4C5C" } }; a bare
+// string is just the name). zerdr-sidebar resolves it and shares "zerdr.machineNames" ({ local,
+// localColor, remote: { hc label: name }, colors: { hc label: color } }). Without the file: "This
+// computer" here, the hc label for a remote, and a grey tile. zerdr-sidebar, zerdr-agents, zerdr-header
+// and zerdr-new-thread keep identical copies of machineName; the first two also of machineColor.
 const machineName = (m) => {
   const n = shared("zerdr.machineNames");
   return m ? n?.remote?.[m] ?? m : n?.local ?? "This computer";
+};
+const machineColor = (m) => {
+  const n = shared("zerdr.machineNames");
+  return (m ? n?.colors?.[m] : n?.localColor) ?? null;
 };
 
 const ICONS = "mods/workspace-chrome";
@@ -26,17 +32,17 @@ const ROW_PX = 66; // a thread card: three lines (project / title / machine + ha
 const INDENT = 35;
 // A name's tile: a 16 px rounded square, solid. A project's is a dark hue fixed by the name (same
 // project, same colour, in every list), near black, with its first letter in white, like an avatar.
-// A machine's is dark grey with a light icon (monitor for this computer, server for a remote), so colour
-// marks projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
+// A machine's is its own colour from machines.json (dark grey without one) with a light icon
+// (monitor for this computer, server for a remote). The hues stay clear of the state colours (teal working, amber needs you, green done).
 // zerdr-sidebar and zerdr-agents keep identical copies.
 const HUES = ["#0B2A6B", "#5A0F1E", "#3A0E4F", "#0E3B2E", "#4A2600", "#1D1D5C"];
 const TILE_INK = "#FFFFFF"; // the letter and icon, white on the dark tile
-function tile(name, icon) {
+function tile(name, icon, color) {
   const s = String(name ?? "");
   let h = 0;
   for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0;
   const box = div().size(16).flex_none().rounded(5).flex().items_center().justify_center();
-  if (icon) return box.bg("#2E3036").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color("#C9CCD2"));
+  if (icon) return box.bg(color ?? "#2E3036").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color("#C9CCD2"));
   const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
   return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
 }
@@ -269,21 +275,25 @@ export default class ThreadsSidebar extends View {
     cx.timer.every(300000, (cx) => { cx.spawn(async () => this.loadMachineNames()); });
   }
 
-  // Resolve ~/.claude/setup/machines.json (hostname -> name) for this machine (its hostname) and each
+  // Resolve ~/.claude/setup/machines.json (hostname -> name, colour) for this machine (its hostname) and each
   // remote (its hc host), and share the result as "zerdr.machineNames" when it changed.
   async loadMachineNames() {
     let file;
     try { file = JSON.parse(await readTextFile(`${home()}/.claude/setup/machines.json`)); } catch { return; }
     const names = {};
-    for (const [k, v] of Object.entries(file ?? {})) names[k.toLowerCase()] = v;
+    for (const [k, v] of Object.entries(file ?? {})) names[k.toLowerCase()] = typeof v === "string" ? { name: v } : v ?? {};
     const short = (h) => String(h ?? "").trim().toLowerCase().split(".")[0];
     const host = await exec("hostname", []).then((r) => short(r.stdout), () => "");
-    const remote = {};
+    const remote = {}, colors = {};
     try {
       const ls = JSON.parse((await exec("hc", ["machine", "ls", "--json"])).stdout);
-      for (const m of ls.machines ?? []) if (names[short(m.host)]) remote[m.name] = names[short(m.host)];
+      for (const m of ls.machines ?? []) {
+        const e = names[short(m.host)];
+        if (e?.name) remote[m.name] = e.name;
+        if (e?.color) colors[m.name] = e.color;
+      }
     } catch { /* no hc: remotes keep their labels */ }
-    const next = { local: names[host] ?? null, remote };
+    const next = { local: names[host]?.name ?? null, localColor: names[host]?.color ?? null, remote, colors };
     if (JSON.stringify(next) !== JSON.stringify(shared("zerdr.machineNames"))) setShared("zerdr.machineNames", next);
   }
 
@@ -516,7 +526,7 @@ export default class ThreadsSidebar extends View {
         .tooltip(d.phase === "blocked" ? (ask ? "Needs you" : "Needs you · seen") : unseen ? "Finished · not opened yet" : "Finished · seen")
         .child(this.marker(t, mark, tab.id)))))
       .child(h_flex().h(16).items_center().gap(8)
-        .child(this.meta(t, machine, space.machine ? "server" : "monitor").flex_1().min_w(0))
+        .child(this.meta(t, machine, space.machine ? "server" : "monitor", machineColor(space.machine)).flex_1().min_w(0))
         .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(fmtWorked(ms))))
         .child(this.harness(t, d, tab.id)))
       // The gradient is painted, and paint ignores rounded clipping, so it is inset 4 px from the
@@ -541,9 +551,9 @@ export default class ThreadsSidebar extends View {
   }
 
   // A meta line (project, machine): its tile at the card's edge, 12 px `idle` text from INDENT.
-  meta(t, text, icon) {
+  meta(t, text, icon, color) {
     return h_flex().h(16).items_center()
-      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon)))
+      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon, color)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
   }
 
