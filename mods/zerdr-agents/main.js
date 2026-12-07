@@ -11,10 +11,37 @@ import { agents, terminals, panes, focused, spaces, shared, setShared, run, them
 import { Press } from "./press.js";
 
 const ICONS = "mods/workspace-chrome";
-const CARD_PX = 50; // a thread card, as zerdr-sidebar's thread row (ROW_PX)
+const CARD_PX = 66; // a Working card: project / title / machine (three lines)
 // As zerdr-sidebar (keep in step): titles start at the project name's edge; neutral hover and
 // selection fills, the selection with a 1 px inner ring; hairlines instead of full-bleed dividers.
-const INDENT = 28;
+const INDENT = 35;
+// A name's tile: a 16 px rounded square, solid. A project's is a muted hue fixed by the name (same
+// project, same colour, in every list) with its first letter in `chrome`, like an avatar. A machine's
+// is grey with its icon in `chrome` (monitor for this computer, server for a remote), so colour marks
+// projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
+// zerdr-sidebar and zerdr-agents keep identical copies.
+const HUES = ["#7F9BD8", "#A08CD6", "#CC8FA0", "#7FB0D6", "#BE8FC6", "#D49C8E"];
+const TILE_INK = "#141416"; // chrome: the letter and icon read as cut out of the tile
+function tile(name, icon) {
+  const s = String(name ?? "");
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  const box = div().size(16).flex_none().rounded(5).flex().items_center().justify_center();
+  if (icon) return box.bg("#8A8F98").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color(TILE_INK));
+  const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
+  return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
+}
+// A card's project line: the project, then where the thread's folder sits inside it, as the last
+// two folder levels ("Hub / PORTER / docs", "Hub / … / api / src"). Just the project when the thread
+// runs at the project's root or outside it (a worktree). zerdr-sidebar and zerdr-agents keep copies.
+function crumbs(name, root, cwd) {
+  const parts = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean);
+  const r = parts(root), c = parts(cwd);
+  if (!r.length || c.length <= r.length || r.some((x, i) => x.toLowerCase() !== c[i].toLowerCase())) return name;
+  const rest = c.slice(r.length);
+  return [name, ...(rest.length > 2 ? ["…", ...rest.slice(-2)] : rest)].join(" / ");
+}
+const ICON_GUTTER = 21; // a card's left edge sits this far left of INDENT: title flush with the tiles, their names at INDENT
 const HOVER = "#FFFFFF08", SEL = "#FFFFFF0F", RING = "#FFFFFF0A", HAIR = "#FFFFFF0F";
 const SUB_PX = 53; // a sub-agent row: py 6 + two lines
 // The light braille "dots" spinner (2-4 of 6 dots lit): it reads as motion. The 8-dot set with 7 lit
@@ -262,7 +289,7 @@ export default class ThreadsAgents extends View {
       out.push({ key: p.terminal, depth: 0, phase: phase(tabInfo, allPanes, all), status: a?.status ?? p.status, name: threadTitle(tabInfo, allPanes),
         program, since: tabInfo?.working_since, fallback: a?.title ?? p.title,
         branch: p.branch ?? allPanes.find((x) => x.tab === p.tab && x.branch)?.branch ?? null,
-        where: [program?.name, space.name].filter(Boolean).join(" · "), tabId: p.tab, space,
+        where: [program?.name, space.name].filter(Boolean).join(" · "), tabId: p.tab, space, cwd: p.cwd,
         click: () => run("agent.focus", { terminal: p.terminal }) });
       kids(p.terminal, 1);
       // Keep the main row as the group's heading; sub-agents only while working (or just done).
@@ -280,11 +307,11 @@ export default class ThreadsAgents extends View {
     return { out, working };
   }
 
-  // A thread card: the same grid as zerdr-sidebar's thread row (keep the two in step). Top: title
-  // and the spinner. Bottom: where it runs, "machine / project" (left; Working spans machines and
-  // projects with no headers, so the card says it), time worked (kept by zerdr-sidebar, shared as
-  // "threads.worked") and the agent harness's logo (right). The branch is in the tooltip, and the
-  // header's branch chip shows it for the open thread. A remote machine name truncates first; "Local" never does.
+  // A Working card, the same three rows as zerdr-sidebar's thread card (title flush with the
+  // tiles; their names start at INDENT): the project (its tile); the title and the spinner; where it runs (its tile;
+  // this computer is "Local"), time worked (kept by zerdr-sidebar, shared as "threads.worked") and the harness logo.
+  // Working has no machine or project headers, so the card names them. The branch is in the
+  // tooltip, and the header's branch chip shows it for the open thread.
   threadRow(t, r) {
     const w = shared("threads.worked")?.[r.tabId];
     const ms = w ? w.acc + (w.since ? Date.now() - w.since : 0) : 0;
@@ -295,23 +322,23 @@ export default class ThreadsAgents extends View {
     // A working thread recedes (muted title) unless it is the one shown.
     const busy = ["working", "agents"].includes(r.phase ?? r.status);
     const prog = r.program?.agent ? r.program : null;
-    const machine = r.space.machine ?? "Local"; // as the header's breadcrumb; "This computer" truncates here
+    const machine = r.space.machine ?? "Local"; // as the header's breadcrumb
     const glyph = prog?.icon ? (prog.tint ? svg(prog.icon).size(14).text_color(t.idle) : image(prog.icon).size(14)) : null;
-    return this.slide.apply(div().id(`ag-${r.key}`), r.key).relative().flex_none().pl(INDENT).pr(8).h(CARD_PX).rounded(8).cursor_pointer()
+    // A meta line: its tile at the card's edge, text from INDENT.
+    const meta = (text, icon) => h_flex().h(16).items_center()
+      .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
+    return this.slide.apply(div().id(`ag-${r.key}`), r.key).relative().flex_none().pl(INDENT - ICON_GUTTER).pr(8).h(CARD_PX).rounded(8).cursor_pointer()
       .flex().flex_col().justify_center().gap(3)
       .when(!on, (el) => el.hover((s) => s.bg(HOVER)))
       .tooltip([r.name, `${machine} / ${r.space.name}`, r.branch ? `Branch ${r.branch}` : null, "Focus"].filter(Boolean).join("\n"))
       .on_click(() => r.click())
+      .child(meta(crumbs(r.space.name, r.space.folder, r.cwd)))
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(busy && !on ? t.dim : t.foreground).child(r.name))
         .child(div().flex_none().child(this.marker(t, r.phase ?? r.status, r.key))))
       .child(h_flex().h(16).items_center().gap(8)
-        .child(h_flex().flex_1().min_w(0).items_center().gap(5).text_size(12).text_color(t.idle)
-          .child(svg(`${ICONS}/${r.space.machine ? "server" : "monitor"}.svg`).size(12).flex_none())
-          // A remote's name (any length) gives way first; "Local" is short and never cut, so there the project does.
-          .child(r.space.machine ? div().min_w(0).truncate().child(machine) : div().flex_none().child(machine))
-          .child(div().flex_none().text_color(t.input).child("/"))
-          .child(r.space.machine ? div().flex_none().max_w(120).truncate().child(r.space.name) : div().min_w(0).truncate().child(r.space.name)))
+        .child(meta(machine, r.space.machine ? "server" : "monitor").flex_1().min_w(0))
         .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(worked)))
         .when(Boolean(prog), (el) => el.child(div().id(`harness-${r.key}`).flex_none().min_w(16).h(16).flex().items_center().justify_center()
           .max_w(110).truncate().text_size(12).text_color(t.idle).tooltip(prog.name)
@@ -327,7 +354,7 @@ export default class ThreadsAgents extends View {
     const tip = [r.depth ? null : r.name, r.where && r.where !== task ? r.where : null, task, r.depth ? "Peek" : "Focus"].filter(Boolean).join("\n");
     // Sub-agents hang off the parent's status column with an elbow connector.
     return this.slide.apply(div().id(`ag-${r.key}`), r.key).relative().flex_none().px(8).py(6).rounded(8).cursor_pointer()
-      .ml(INDENT - 8 + (r.depth - 1) * 22) // its marker sits on the thread title's edge
+      .ml(INDENT - 8 + (r.depth - 1) * 22) // its marker sits in line with the card's tile names (INDENT)
       .hover((s) => s.bg(HOVER))
       .tooltip(tip)
       .on_click(() => r.click())
