@@ -24,19 +24,19 @@ const ROW_PX = 66; // a thread card: three lines (project / title / machine + ha
 // One grid: a card's title and tiles share its left edge (14 px padding, where the unread dot sits); the tiles' names
 // start at INDENT. Every marker, logo and count shares the 16 px right column.
 const INDENT = 35;
-// A name's tile: a 16 px rounded square, solid. A project's is a muted hue fixed by the name (same
-// project, same colour, in every list) with its first letter in `chrome`, like an avatar. A machine's
-// is grey with its icon in `chrome` (monitor for this computer, server for a remote), so colour marks
-// projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
+// A name's tile: a 16 px rounded square, solid. A project's is a dark hue fixed by the name (same
+// project, same colour, in every list), near black, with its first letter in white, like an avatar.
+// A machine's is dark grey with a light icon (monitor for this computer, server for a remote), so colour
+// marks projects only. The hues stay clear of the state colours (teal working, amber needs you, green done).
 // zerdr-sidebar and zerdr-agents keep identical copies.
-const HUES = ["#7F9BD8", "#A08CD6", "#CC8FA0", "#7FB0D6", "#BE8FC6", "#D49C8E"];
-const TILE_INK = "#141416"; // chrome: the letter and icon read as cut out of the tile
+const HUES = ["#0B2A6B", "#5A0F1E", "#3A0E4F", "#0E3B2E", "#4A2600", "#1D1D5C"];
+const TILE_INK = "#FFFFFF"; // the letter and icon, white on the dark tile
 function tile(name, icon) {
   const s = String(name ?? "");
   let h = 0;
   for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0;
   const box = div().size(16).flex_none().rounded(5).flex().items_center().justify_center();
-  if (icon) return box.bg("#8A8F98").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color(TILE_INK));
+  if (icon) return box.bg("#2E3036").child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).text_color("#C9CCD2"));
   const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
   return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
 }
