@@ -1,8 +1,18 @@
 # Zerdr
 
-**A threads layout for [Herdr](https://herdr.dev).** Every tab is a thread. The sidebar shows the agents working right now as cards and groups the rest by machine, all on one grid: every line of a card starts at the same edge, and every state marker, logo and count shares one right-hand column. Every thread, working or not, is the same three-line card: its project breadcrumb (`Hub / PORTER / docs` when it runs in a subfolder); the title and its state; the machine it runs on (each with a small solid tile: the project's initial on its own colour, a monitor or server icon on grey for the machine), with time worked and the agent's logo. The git branch is in the card's tooltip. There is one marker per state everywhere: teal spinner = working, amber dot = needs you, green check = done. A thread you haven't opened yet gets a small blue dot instead of a bolder title, so nothing shifts when you read it. Machine headers stay quiet until you hover them, and fold. A gradient at the top tells you how everything is going at a glance: drifting while anything works, still when nothing does, amber when something needs you. The terminal sits alone in a quiet rounded card.
+**A threads layout for [Herdr](https://herdr.dev).** Every tab is a thread, and the sidebar shows every thread on every machine as the same small card, so you can see at a glance what is working, what needs you and what is done.
 
 ![Zerdr: an agent stops to ask a question, the header turns amber, "1 needs you" jumps to its thread, and the answer sends it back to work](demo.webp)
+
+## What you get
+
+- **One card per thread, everywhere.** Each card has three lines: the project (`api / src` when the thread runs in a subfolder); the title and its state; the machine, time worked and the agent's logo. Working threads sit in their own Working list; the rest are grouped under their machine. The git branch is in the card's tooltip.
+- **One marker per state.** Teal spinner = working, amber dot = needs you, green check = done. A thread you haven't opened yet gets a small blue dot, not a bolder title, so nothing shifts when you read it.
+- **Tiles you can tell apart.** A project gets a dark tile with its initial, in a colour fixed by its name, so it looks the same in every list. A machine gets a tile in its own colour (see [Name your machines](#name-your-machines)).
+- **A header that reports in.** The gradient at the top drifts while anything works, holds still when nothing does and turns amber when something needs you. The footer's "1 needs you →" takes you straight to that thread.
+- **A quiet work area.** The terminal sits alone in a rounded card under a `machine / project / thread` breadcrumb with a branch chip. Files, Changes, Split, Archive and Commands sit at the top right.
+- **New thread in two keystrokes.** `Ctrl+Shift+T` lets you pick an agent and a project on any machine, optionally in its own git worktree. New project opens a space from a name or a folder.
+- **Everything lines up.** Card text starts at one edge, and every marker, logo and count shares one right-hand column. Machine headers stay quiet until you hover them, and they fold. The sidebar collapses to a rail of status markers.
 
 ## Install
 
@@ -13,6 +23,19 @@ By hand:
 1. Copy `layouts/Zerdr.json`, `layouts/Zerdr.png` and every `mods/zerdr-*` folder into `~/.config/herdr-app/` (or `$HERDR_APP_HOME`).
 2. Merge the `layout:Zerdr` section of `keys.json` into your `keys.json`.
 3. Run `herdr-app do layout.switch '{"name":"Zerdr"}'`, or pick Zerdr in Settings. `Ctrl+Shift+L` cycles back to your other layouts.
+
+## Name your machines
+
+Without any setup, this machine shows as "This computer" and each remote shows its `hc` label. To give every machine one name and colour in every window, add `~/.claude/setup/machines.json` on each machine, keyed by hostname (lower case, as `hostname` prints it):
+
+```json
+{
+  "my-laptop": { "name": "Laptop", "color": "#0F4C5C" },
+  "build-01": { "name": "Build server", "color": "#4B5320" }
+}
+```
+
+Pick a dark colour for each machine. A bare string (`"my-laptop": "Laptop"`) sets only the name. Zerdr re-reads the file every 5 minutes. Only the display changes: `hc` commands keep using the machine ids.
 
 ## Keys (in this layout)
 
@@ -27,7 +50,7 @@ By hand:
 
 Nothing reaches the network. The mods run local programs only where the thread is:
 
-- `zerdr-sidebar`: `hc read` on agent terminals, to count background shells.
+- `zerdr-sidebar`: `hc read` on agent terminals, to count background shells; `hostname` and `hc machine ls`, plus a read of `machines.json`, to name machines.
 - `zerdr-files`: read-only `git` plus `sh` or PowerShell, to list folders.
 - `zerdr-changes`: `git status`/`diff`, plus `add`/`rm`/`commit` when you ask.
 
