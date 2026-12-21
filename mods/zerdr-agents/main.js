@@ -47,7 +47,7 @@ function tile(name, icon, color) {
   return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
 }
 // A card's project line: the project, then where the thread's folder sits inside it, as the last
-// two folder levels ("Hub / PORTER / docs", "Hub / … / api / src"). Just the project when the thread
+// two folder levels ("Hub / web / docs", "Hub / … / api / src"). Just the project when the thread
 // runs at the project's root or outside it (a worktree). zerdr-sidebar and zerdr-agents keep copies.
 function crumbs(name, root, cwd) {
   const parts = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean);
