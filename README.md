@@ -20,13 +20,13 @@ Ask your Herdr agent to add `herdr.dev/layouts/rezonnnnn/zerdr`.
 
 By hand:
 
-1. Copy `layouts/Zerdr.json`, `layouts/Zerdr.png` and every `mods/zerdr-*` folder into `~/.config/herdr-app/` (or `$HERDR_APP_HOME`).
+1. Copy `layouts/Zerdr.json` and `layouts/Zerdr.png` into `~/.config/herdr-app/layouts/`, and every `mods/zerdr-*` folder into `~/.config/herdr-app/mods/` (`$HERDR_APP_HOME` instead of `~/.config/herdr-app` if you set it).
 2. Merge the `layout:Zerdr` section of `keys.json` into your `keys.json`.
 3. Run `herdr-app do layout.switch '{"name":"Zerdr"}'`, or pick Zerdr in Settings. `Ctrl+Shift+L` cycles back to your other layouts.
 
 ## Name your machines
 
-Without any setup, this machine shows as "This computer" and each remote shows its `hc` label. To give every machine one name and colour in every window, add `~/.claude/setup/machines.json` on each machine, keyed by hostname (lower case, as `hostname` prints it):
+Without any setup, this machine shows as "This computer" and each remote shows its `hc` label. To give every machine one name and colour in every window, add `~/.claude/setup/machines.json` on each machine, keyed by hostname as `hostname` prints it, without any domain part (case doesn't matter):
 
 ```json
 {
@@ -48,13 +48,13 @@ Pick a dark colour for each machine. A bare string (`"my-laptop": "Laptop"`) set
 
 ## What it runs
 
-Nothing reaches the network. The mods run local programs only where the thread is:
+No mod makes a network request of its own. The mods run local programs only where the thread is (on a remote thread, `hc` reaches it over Herdr's own machine link):
 
 - `zerdr-sidebar`: `hc read` on agent terminals, to count background shells; `hostname` and `hc machine ls`, plus a read of `machines.json`, to name machines.
 - `zerdr-files`: read-only `git` plus `sh` or PowerShell, to list folders.
 - `zerdr-changes`: `git status`/`diff`, plus `add`/`rm`/`commit` when you ask.
 
-Web links in Markdown previews open in your browser. [RECIPE.md](RECIPE.md) has the full build brief.
+Web links in Markdown previews open in your browser. [RECIPE.md](RECIPE.md) has the full build brief; [docs](docs/README.md) covers working on Zerdr itself.
 
 ## Credits
 
