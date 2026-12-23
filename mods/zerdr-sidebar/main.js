@@ -1,12 +1,12 @@
-// Threads list under machine headers (this computer first, then remotes by name); within a machine,
-// threads stay grouped by project (space order), needs-you first, then newest. Each three-line card
+// Threads list: needs-you threads pinned on top, then the rest under machine headers (this computer
+// first, then remotes by name), grouped by project (space order), newest first. Each three-line card
 // names its project, so there are no project headers. Search is shared as "threads.q" so
 // zerdr-agents filters Working too. Working threads show in zerdr-agents.
 // Archive = tab.settle; archived threads sit in a folded "Archived" section at the bottom.
 // Opening one brings it back (Herdr unsettles a shown tab); hover offers Unarchive (tab.unsettle).
 
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc, exec, readTextFile, home } from "herdr";
 import { Press } from "./press.js";
 
@@ -66,8 +66,8 @@ const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").
 // A layer filling its parent that fades from clear (left) to `color`, solid from `at` (0-1) on.
 const fade = (color, at) => globalThis.window.paint_path(RECT(),
   Background.linear_gradient(90, Background.stop(color + "00", 0), Background.stop(color, at))).absolute().top(0).left(0).size_full();
-// Dock sizing (fit): search row (mt 8 + 30 + mb 6), list padding (pt 4 + pb 8), floor, header.
-const HEAD_PX = 44, LIST_PAD = 12, MIN_PX = 60, VIZ_PX = 60;
+// This block's fixed height around its rows: search row (mt 8 + 30 + mb 6), list padding (pt 4 + FADE_PX).
+const HEAD_PX = 44, LIST_PAD = 24;
 // The light braille "dots" spinner (2-4 of 6 dots lit): it reads as motion. The 8-dot set with 7 lit
 // read as a drag grip, and any frame with a full column (⠇ ⠸ ⠧ ⠏) reads as a kebab menu at 15 px.
 // This set never fills a column: 3 or 4 dots, always spread over both.
@@ -168,20 +168,28 @@ const fmtAgo = (at) => {
 class Slide {
   constructor(enterDy) { this.enterDy = enterDy; this.pos = null; this.h = new Map(); this.off = new Map(); this.fresh = new Set(); }
   reset() { this.pos = null; }
-  plan(keys, gap, cx) {
+  // shift: how far the list's top moved up since the last plan (Working is anchored at its bottom);
+  // rows, and whatever is applied with the key "head", start from where they were on screen.
+  plan(keys, gap, cx, shift = 0) {
     const pos = new Map();
     let y = 0;
     for (const k of keys) { pos.set(k, y); y += (this.h.get(k) ?? 56) + gap; }
     if (this.pos) for (const k of keys) {
       const was = this.pos.get(k);
       if (was === undefined) { this.off.set(k, Math.sign(this.enterDy) * ((this.h.get(k) ?? Math.abs(this.enterDy)) + gap)); this.fresh.add(k); }
-      else if (was !== pos.get(k)) this.off.set(k, was - pos.get(k));
+      else if (was - pos.get(k) + shift) this.off.set(k, was - pos.get(k) + shift);
     }
+    if (this.pos && shift) this.off.set("head", shift);
     this.pos = pos;
     if (this.off.size && !this.pending) {
       this.pending = true;
       cx.timer.after(30, (cx) => { this.off.clear(); this.fresh.clear(); this.pending = false; cx.notify(); });
     }
+  }
+  // Moves `el` with an existing row, so the highlight stays on its card.
+  ride(el, key) {
+    const d = this.fresh.has(key) ? 0 : this.off.get(key) ?? 0;
+    return el.top(d).transition("top", d ? 1 : { duration: 340, easing: "ease-out" });
   }
   apply(el, key) {
     const d = this.off.get(key) ?? 0;
@@ -197,8 +205,8 @@ class Slide {
 // zerdr-sidebar <-> zerdr-agents) settles instead of travelling: the old highlight fades where
 // it is (140 ms; across lists the other mod fades its own), the new one resolves at its row with a
 // 4 px drift from the side the old one was on (200 ms), and a 2 px accent stamp on its left edge
-// fades in (160 ms), holds, then fades out (600 ms). Only when the shown thread's own row moves
-// (the list reorders) does the highlight glide with it (280 ms). dir = +1 if the other list is
+// fades in (160 ms), holds, then fades out (600 ms). When the shown thread's own row moves (the list
+// reorders) the highlight is placed at once and rides its card there (Slide.ride). dir = +1 if the other list is
 // below, -1 if above. Positions come from Slide.pos.
 // Herdr animates from the last painted value, so: stage 1 is held 32 ms (long enough to paint),
 // each stage keeps its policies until the next (a re-render can't snap a fade), and the stamp and
@@ -210,7 +218,7 @@ class Glide {
     const t = theme();
     const y = key != null ? slide.pos?.get(key) : undefined;
     const on = y !== undefined;
-    let spec = { duration: 280, easing: "ease-out" }; // the shown row moved within its list
+    let spec = 1; // the shown row moved within its list: Slide.ride carries the highlight
     if (on) {
       const top = y + margin, h = slide.h.get(key) ?? this.h;
       if (this.drawn && (!this.was || key !== this.key)) { // a switch: arrive here
@@ -221,14 +229,13 @@ class Glide {
         this.stage = 1;
         at(2, 32, (cx) => cx.timer.after(700, (cx) => { if (this.arrival !== n) return; this.stage = 3; cx.notify();
           cx.timer.after(700, (cx) => { if (this.arrival !== n) return; this.stage = 4; this.ghost = null; cx.notify(); }); }));
-      } else if (!this.was) spec = 1; // first draw: in place
+      }
       this.top = top; this.h = h;
     }
     this.was = on; this.drawn = true; this.key = on ? key : null;
     const s = this.stage;
     let fade = on ? 1 : { duration: 140, easing: "ease-out" }; // leaving to the other list: fade in place
-    if (s === 1) spec = 1;
-    else if (s === 2 && on) { spec = { duration: 200, easing: "ease-out" }; fade = { duration: 180, easing: "ease-out" }; }
+    if (s === 2 && on) { spec = { duration: 200, easing: "ease-out" }; fade = { duration: 180, easing: "ease-out" }; }
     const stamp = (s === 1 || s === 2 || s === 3) && div().id(`glide-stamp-${this.arrival}`).absolute().left(0).top(8).w(2).h(Math.max(0, this.h - 16)).rounded(1).bg(t.accent)
       .opacity(s === 2 ? 1 : 0)
       .transition("opacity", s === 2 ? { duration: 160, easing: "ease-out" } : s === 3 ? { duration: 600, easing: "ease-in-out" } : 1);
@@ -244,6 +251,29 @@ class Glide {
   }
 }
 
+// Keeps the shown thread's card in view: when it changes (a key, a click, the needs-you pill, or the
+// thread arriving in this list) the list scrolls just enough to show it. scroll_to_item only takes a
+// direct child of the scroll area, so an invisible marker is laid over the card, as its second child.
+// It runs after 50 ms, once new rows are measured. zerdr-agents and zerdr-sidebar keep identical copies.
+class Reveal {
+  constructor() { this.scroll = ScrollHandle.new(); this.key = null; }
+  marker(slide, key, top, cx) {
+    const y = key != null ? slide.pos?.get(key) : undefined;
+    const now = y === undefined ? null : key;
+    if (now !== this.key) {
+      this.key = now;
+      if (now) cx.timer.after(50, (cx) => { this.scroll.scroll_to_item(1); cx.notify(); });
+    }
+    return div().absolute().left(0).w(1).top(top + (y ?? 0)).h(now ? (slide.h.get(key) ?? 0) + FADE_PX : 0);
+  }
+}
+// A list's bottom edge fades into `chrome` instead of cutting a card, which shows there is more. The
+// list ends in FADE_PX of padding, so its last card scrolls clear of the fade.
+const FADE_PX = 20;
+const edge = (color) => div().absolute().bottom(0).left(0).right(0).h(FADE_PX).child(globalThis.window.paint_path(
+  PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build(),
+  Background.linear_gradient(180, Background.stop(color + "00", 0), Background.stop(color, 1))).size_full());
+
 export default class ThreadsSidebar extends View {
   init(_props, cx) {
     this.q = "";
@@ -253,8 +283,9 @@ export default class ThreadsSidebar extends View {
     this.hovered = null;
     this.press = new Press();
     this.slide = new Slide(36); // new rows rise one row (36 px) from below
-    this.listH = 600;
     this.glide = new Glide(1); // the Agents panel is below
+    this.reveal = new Reveal();
+    this.railScroll = ScrollHandle.new();
     try { this.foldedM = new Set(JSON.parse(localStorage.getItem("foldedM") ?? "[]")); } catch { this.foldedM = new Set(); }
     this.hoverHead = null; // the header under the mouse: shows its fold chevron and actions
     this.archivedOpen = localStorage.getItem("archivedOpen") === "1";
@@ -368,21 +399,23 @@ export default class ThreadsSidebar extends View {
     const items = spaces().flatMap((space) => space.tabs.map((tab) => ({ tab, space, d: this.describe(tab, space, allPanes, all) })))
       .filter(({ d, space }) => !q || `${d.title} ${d.preview} ${space.name}`.toLowerCase().includes(q));
     const open = items.filter((i) => !i.tab.settled);
+    const asks = (i) => i.d.phase === "blocked"; // needs you: pinned above every machine
     const busy = (i) => ["working", "agents"].includes(i.d.phase);
     // Machine, then project: this computer first, remote machines by name, projects in space order.
     const at = new Map(spaces().map((s, n) => [s.id, n]));
     const byGroup = (a, b) => (a.space.machine ? 1 : 0) - (b.space.machine ? 1 : 0)
       || (a.space.machine ?? "").localeCompare(b.space.machine ?? "") || at.get(a.space.id) - at.get(b.space.id);
     const working = open.filter(busy).sort((a, b) => byGroup(a, b) || byRecent(a, b));
-    const done = open.filter((i) => !busy(i)).sort((a, b) => byGroup(a, b) || (b.d.phase === "blocked") - (a.d.phase === "blocked") || byRecent(a, b));
+    const done = open.filter((i) => !busy(i)).sort((a, b) => asks(b) - asks(a) || byGroup(a, b) || byRecent(a, b));
     const archived = items.filter((i) => i.tab.settled).sort((a, b) => (b.tab.settled ?? 0) - (a.tab.settled ?? 0));
     // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded machines skipped),
     // then Working in the Agents panel's order (zerdr-agents publishes it as "agents.order"),
     // only the threads it draws.
     const rank = new Map((shared("agents.order") ?? []).map((id, n) => [id, n]));
     const shown = (rank.size ? working.filter((i) => rank.has(i.tab.id)) : [...working]).sort((a, b) => (rank.get(a.tab.id) ?? 1e9) - (rank.get(b.tab.id) ?? 1e9));
-    const nav = [...done.filter((i) => !this.foldedM.has(i.space.machine ?? "")), ...shown];
-    return { working, done, archived, order: [...working, ...done], nav };
+    const nav = [...done.filter((i) => asks(i) || !this.foldedM.has(i.space.machine ?? "")), ...shown];
+    const order = [...done, ...working]; // the rail draws, and the keys walk, every thread
+    return { working, done, archived, order, nav: narrow() ? order : nav };
   }
 
   // Wraps at both ends; from outside the list, next starts at the top and prev at the bottom.
@@ -473,6 +506,13 @@ export default class ThreadsSidebar extends View {
       });
   }
 
+  // Needs you: the threads waiting on the person, from every machine. It never folds.
+  asksHead(t, n, key) {
+    return this.slide.apply(div().id("hn-asks"), key).relative().flex_none().my(2).h(26).px(8)
+      .flex().items_center().gap(4).text_size(12).font_medium().text_color(t.idle)
+      .child(div().min_w(0).truncate().child("Needs you")).child(div().flex_none().child(String(n)));
+  }
+
   archivedHead(t, n, key) {
     const open = this.archivedOpen;
     return this.section(t, "ha-archived", key, "Archived", n, !open,
@@ -557,14 +597,23 @@ export default class ThreadsSidebar extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
   }
 
+  // The same order as the open sidebar: needs you, the rest, a hairline, Working.
   rail(t, items, shownTab) {
-    return v_flex().id("root").size_full().bg(t.chrome).items_center().pt(8).gap(4)
-      .children(items.map(({ tab, space, d }) => div().id(`rail-${tab.id}`).size(28).flex_none().flex().items_center().justify_center().rounded(6)
+    const at = items.findIndex((i) => i.tab.id === shownTab);
+    const firstBusy = items.findIndex((i) => ["working", "agents"].includes(i.d.phase));
+    if (this.railShown !== shownTab) {
+      this.railShown = shownTab;
+      if (at >= 0) this.railScroll.scroll_to_item(at + (firstBusy > 0 && at >= firstBusy ? 1 : 0));
+    }
+    const rows = items.map(({ tab, space, d }) => div().id(`rail-${tab.id}`).size(28).flex_none().flex().items_center().justify_center().rounded(6)
         .when(tab.id === shownTab, (el) => el.bg(SEL))
         .hover((s) => s.bg(HOVER))
         .tooltip([`${d.title} · ${space.name}`, PHASE_TIP[d.phase]].filter(Boolean).join("\n"))
         .on_click(() => this.select(space, tab))
-        .child(this.marker(t, d.phase, `rail-${tab.id}`))));
+        .child(this.marker(t, d.phase, `rail-${tab.id}`)));
+    if (firstBusy > 0) rows.splice(firstBusy, 0, div().id("rail-hair").flex_none().w(20).h(1).my(4).bg(HAIR));
+    return v_flex().id("root").size_full().bg(t.chrome)
+      .child(v_flex().id("rail-list").size_full().items_center().py(8).gap(4).overflow_y_scroll().track_scroll(this.railScroll).children(rows));
   }
 
   render(cx) { return settle(this.body(cx)); }
@@ -585,7 +634,8 @@ export default class ThreadsSidebar extends View {
     const at = new Map(nav.map((i, n) => [i.tab.id, n]));
     setAgentOrder(agents().filter((a) => at.has(a.tab)).sort((x, y) => at.get(x.tab) - at.get(y.tab)).map((a) => a.address));
 
-    if (narrow()) { this.fit(16 + order.length * 32); return this.rail(t, order, shownTab); }
+    if (narrow()) return this.rail(t, order, shownTab);
+    this.railShown = null;
 
     // Rows slide to new places; nothing moves on the first render or when the search changed.
     const filter = q;
@@ -596,11 +646,14 @@ export default class ThreadsSidebar extends View {
     // project), then the Archived section (folded by default).
     const plan = [];
     let lastM = null;
-    for (const i of done) {
+    const asking = done.filter((i) => i.d.phase === "blocked");
+    if (asking.length) plan.push({ key: "n:head", head: "n", n: asking.length }, ...asking.map((i) => ({ key: i.tab.id, item: i })));
+    const rest = done.slice(asking.length);
+    for (const i of rest) {
       const mk = `m:${i.space.machine ?? ""}`;
       if (mk !== lastM) {
         lastM = mk;
-        plan.push({ key: mk, head: "m", machine: i.space.machine ?? null, n: done.filter((x) => (x.space.machine ?? "") === (i.space.machine ?? "")).length });
+        plan.push({ key: mk, head: "m", machine: i.space.machine ?? null, n: rest.filter((x) => (x.space.machine ?? "") === (i.space.machine ?? "")).length });
       }
       if (this.foldedM.has(i.space.machine ?? "")) continue; // a folded machine keeps only its header
       plan.push({ key: i.tab.id, item: i });
@@ -610,11 +663,13 @@ export default class ThreadsSidebar extends View {
       if (this.archivedOpen) for (const i of archived) plan.push({ key: i.tab.id, item: i });
     }
     this.slide.plan(plan.map((p) => p.key), 4, cx); // rows and headers carry my(2)
-    // Dock: size the block to its rows' measured heights (estimates until measured), each with my(2).
+    // This block takes whatever height Working leaves (layout weight). Share the height its rows want
+    // (measured, estimates until then, each with my(2)), so zerdr-agents grows only into spare room.
     const est = (p) => this.slide.h.get(p.key) ?? (p.head ? 26 : ROW_PX);
-    this.fit(HEAD_PX + LIST_PAD + plan.reduce((n, p) => n + est(p) + 4, 0));
+    const want = Math.ceil(HEAD_PX + LIST_PAD + plan.reduce((n, p) => n + est(p) + 4, 0));
+    if (want !== shared("threads.px")) setShared("threads.px", want);
     const rows = plan.map((p) => p.head === "m" ? this.machineHead(t, p.machine, p.n, p.key)
-      : p.head === "a" ? this.archivedHead(t, p.n, p.key) : this.row(t, p.item, shownTab));
+      : p.head === "n" ? this.asksHead(t, p.n, p.key) : p.head === "a" ? this.archivedHead(t, p.n, p.key) : this.row(t, p.item, shownTab));
     if (q && !order.length && !archived.length) {
       rows.length = 0;
       rows.push(v_flex().flex_none().mx(8).my(18).p(14).gap(8).rounded(10).border(1).border_dashed().border_color(t.input)
@@ -647,24 +702,12 @@ export default class ThreadsSidebar extends View {
 
     return v_flex().id("root").size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(div().flex_none().mx(8).mt(8).mb(6).child(search))
-      .child(v_flex().id("threads-list").flex_1().min_h(0).px(8).pt(4).pb(8).overflow_y_scrollbar().on_size_change((s) => { this.listH = s.height; })
-        .child(v_flex().relative().flex_none().w_full()
-          .child(this.glide.el(this.slide, shownTab, 2, SEL, cx)).children(rows)));
-  }
-
-  // Dock: the block is as tall as its rows, so Working (the agents block) sits right under the
-  // last thread and the spare height falls to the spacer below it. Capped so the footer and the
-  // agents block always fit; past the cap the list scrolls. Resize only on change (no loop: the
-  // rows' natural height does not depend on the block's).
-  fit(px) {
-    let h = 0;
-    try { h = globalThis.window?.viewport_size?.()?.height ?? 0; } catch { h = 0; }
-    const agentsPx = find(layout(), "agents")?.size?.px ?? 90;
-    const footPx = find(layout(), "sidebar-foot")?.size?.px ?? 84;
-    const cap = h > 0 ? Math.max(MIN_PX, h - VIZ_PX - footPx - Math.min(agentsPx, 140)) : 600;
-    const want = Math.max(MIN_PX, Math.min(cap, px));
-    if (want === this.sized) return;
-    this.sized = want;
-    if (find(layout(), "threads")?.size?.px !== want) run("layout.resize", { id: "threads", px: want });
+      .child(v_flex().relative().flex_1().min_h(0)
+        .child(v_flex().id("threads-list").size_full().px(8).pt(4).pb(FADE_PX).overflow_y_scrollbar().track_scroll(this.reveal.scroll)
+          .child(v_flex().relative().flex_none().w_full()
+            .child(this.slide.ride(div().id("glide-shift"), shownTab).absolute().left(0).size_full().child(this.glide.el(this.slide, shownTab, 2, SEL, cx)))
+            .children(rows))
+          .child(this.reveal.marker(this.slide, shownTab, 6, cx)))
+        .child(edge(t.chrome)));
   }
 }

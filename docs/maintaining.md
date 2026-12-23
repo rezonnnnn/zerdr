@@ -1,6 +1,6 @@
 ---
 use-when: Zerdr: running it from this repo, checking a change before a PR, shipping, or changing a value another mod copies
-updated: 2026-12-21
+updated: 2026-12-23
 sources: layouts/Zerdr.json, keys.json, mods/zerdr-sidebar/main.js, mods/zerdr-agents/main.js, mods/zerdr-header/main.js, mods/zerdr-new-thread/main.js
 ---
 # Maintaining Zerdr
@@ -14,6 +14,10 @@ Herdr loads mods from `~/.config/herdr-app/mods/` and layouts from `~/.config/he
 1. Link each mod folder: `~/.config/herdr-app/mods/zerdr-<name>` → `<repo>/mods/zerdr-<name>` (a directory junction on Windows, a symlink elsewhere). Git leaves folders alone, so these survive checkouts.
 2. Link the layout file: `~/.config/herdr-app/layouts/Zerdr.json` → `<repo>/layouts/Zerdr.json`. On Windows use a hard link (`mklink /H`), which needs no admin rights. Git replaces the file on checkout, merge and rebase, which breaks a hard link, and Herdr then keeps showing the old layout. Re-create the link from local `post-checkout`, `post-merge` and `post-rewrite` hooks in `.git/hooks/` (not tracked; each one deletes the Herdr copy and re-links it to `$(git rev-parse --show-toplevel)/layouts/Zerdr.json`).
 3. Merge the `layout:Zerdr` section of `keys.json` into Herdr's `keys.json` by hand, once the mods it names are linked.
+
+Herdr hot-reloads the layout file but does not see mod saves through a junction. To load a mod edit, switch to another layout and back (`herdr-app do layout.switch`); switching Zerdr to itself is not enough. Until then the window runs the new layout with the old mods.
+
+Herdr also saves every `layout.resize` by node id, and a saved size beats the file. When a block stops sizing itself, give it a new id (as `threads` became `thread-list`), or the size an old mod saved stays stuck.
 
 ## Check a change
 
@@ -36,7 +40,8 @@ Mods cannot import from each other, so these copies are kept in step by hand. Ch
 | `press.js` (button press feedback) | identical in `zerdr-agents`, `zerdr-header`, `zerdr-sidebar`, `zerdr-viz` |
 | `machineName` | `zerdr-sidebar`, `zerdr-agents`, `zerdr-header`, `zerdr-new-thread` |
 | `machineColor`, `crumbs` (the card's project line), `INDENT` (35) | `zerdr-sidebar`, `zerdr-agents` |
+| `Slide`, `Glide`, `Reveal`, `FADE_PX`, `edge` (row motion, scroll into view, the bottom fade) | `zerdr-sidebar`, `zerdr-agents` |
 | Card height | `ROW_PX` in `zerdr-sidebar` = `CARD_PX` in `zerdr-agents` (66) |
 | `HOVER_FILL`, `SEL_FILL` | `zerdr-sidebar`: the hover and selection fills flattened over the theme's `chrome` (`#141416`); recompute them if `chrome` changes |
-| Shared-state keys (`threads.q`, `threads.bg`, `threads.worked`, `projects`, `zerdr.machineNames`) | the mod that writes the key and every mod that reads it; `grep` the key name |
+| Shared-state keys (`threads.q`, `threads.px`, `threads.bg`, `threads.worked`, `projects`, `zerdr.machineNames`) | the mod that writes the key and every mod that reads it; `grep` the key name |
 | Key bindings | `keys.json`, the tooltips that name them (`zerdr-sidebar`, `zerdr-viz`), and the README's Keys table |
