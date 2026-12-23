@@ -11,7 +11,7 @@
 - **Tiles you can tell apart.** A project gets a dark tile with its initial, in a colour fixed by its name, so it looks the same in every list. A machine gets a tile in its own colour (see [Name your machines](#name-your-machines)).
 - **A header that reports in.** The gradient at the top drifts while anything works, holds still when nothing does and turns amber when something needs you. The footer's "1 needs you →" takes you straight to that thread.
 - **A quiet work area.** The terminal sits alone in a rounded card under a `machine / project / thread` breadcrumb with a branch chip. Files, Changes, Split, Archive and Commands sit at the top right.
-- **New thread in two keystrokes.** `Ctrl+Shift+T` lets you pick an agent and a project on any machine, optionally in its own git worktree. New project opens a space from a name or a folder.
+- **New thread in two keystrokes.** `Ctrl+Shift+T` lets you pick an agent and a project on any machine. In a git project, each new thread gets its own worktree, so threads never edit the same files; `Alt+W` turns that off. New project opens a space from a name or a folder.
 - **Everything lines up.** Card text starts at one edge, and every marker, logo and count shares one right-hand column. Machine headers stay quiet until you hover them, and they fold. The sidebar collapses to a rail of status markers.
 
 ## Install
@@ -41,7 +41,7 @@ Pick a dark colour for each machine. A bare string (`"my-laptop": "Laptop"`) set
 
 | Key | Does |
 |---|---|
-| `Ctrl+Shift+T` | New thread: pick an agent and a project (`Alt+W` = own git worktree) |
+| `Ctrl+Shift+T` | New thread: pick an agent and a project (`Alt+W` = own git worktree on / off) |
 | `Ctrl+Shift+B` | Collapse / expand the sidebar |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` (`Alt+]` / `Alt+[`) | Next / previous thread |
 | `F2` | Rename thread (Herdr's own key) |

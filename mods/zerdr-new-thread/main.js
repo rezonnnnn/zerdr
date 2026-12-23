@@ -6,19 +6,22 @@
 // Projects are grouped by machine; the list ends in "New project…" (or "Create “x”…" for an
 // unmatched search, which opens zerdr-new-project with that name). The footer says where the
 // thread starts: machine / project (/ new worktree), then its folder.
-// Alt+W toggles own git worktree (open spaces only), Esc clears the search, then closes.
+// A thread in a git project starts in its own git worktree by default (see byDefault); Alt+W
+// switches that for the highlighted project. Esc clears the search, then closes.
 // Mouse: click an agent, click a project to start.
 // No first message: the thread starts and you talk to the agent in its tab.
 // Projects = open spaces (any machine) + saved projects (shared "projects": [{name, folder, machine?}],
 // added by zerdr-new-project, seeded from projects.seed.js) whose folder has no open space here,
 // most recently started from this dialog first (localStorage "used"); the highlight starts on
 // the first one that isn't the shown space. Starting: open space -> tab.new {space, argv}; saved project ->
-// space.new {name, folder, argv, machine} (its space comes back in its folder); worktree -> the
-// `worktree` mod with {space, branch, tab, argv}. The agent last started with is the default.
+// space.new {name, folder, argv, machine} (its space comes back in its folder); worktree -> git
+// worktree add, then tab.new {space, folder, argv}, so the thread stays in its project (the shipped
+// `worktree` mod opens a space per worktree); a saved project's space is opened first (openSpace). The agent last started with is the default.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { theme, spaces, knownAgents, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
+import { theme, spaces, knownAgents, run, openOverlay, closeOverlay, props, shared, setShared,
+  exec, home, appHome, readTextFile, notify } from "herdr";
 import SEED from "./projects.seed.js";
 
 // A machine's display name and colour, the same in every window: ~/.claude/setup/machines.json maps
@@ -51,6 +54,43 @@ const ago = (at) => {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 };
 
+// The git repo a folder is in, or null: outside git, no commit yet, or the machine is unreachable.
+// prefix: the folder's path inside the checkout ("" at its root). linked: the checkout is a worktree.
+async function repoOf(folder, on) {
+  const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--show-prefix", "HEAD"],
+    { cwd: folder, on }).catch(() => null);
+  if (r?.code !== 0) return null;
+  const [top, common, prefix] = r.stdout.split(/\r?\n/);
+  const main = common.replace(/\/(\.git|\.bare)$/, "");
+  return { top, main, prefix, linked: key(main) !== key(top), name: main.split("/").pop() };
+}
+
+// Where worktrees go: Herdr's own setting and default, as its `worktree` mod reads them, with ~ on
+// the project's machine.
+async function worktreesRoot(on) {
+  const raw = await readTextFile(`${appHome()}/settings.json`);
+  const dir = String((raw ? JSON.parse(raw) : {}).worktrees?.directory ?? "~/.herdr/worktrees").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!dir.startsWith("~/")) return dir;
+  let at = on ? "" : home();
+  if (on) {
+    at = (await exec("sh", ["-c", 'printf %s "$HOME"'], { on }).catch(() => null))?.stdout.trim()
+      || (await exec("powershell.exe", ["-NoProfile", "-Command", "[Console]::Write($HOME)"], { on })).stdout.trim();
+    if (!at) throw new Error("Could not find the home folder on that machine.");
+  }
+  return at.replace(/\\/g, "/").replace(/\/$/, "") + dir.slice(1);
+}
+
+// A new worktree on its own branch, from the project's last commit. Returns the folder to start in.
+async function addWorktree(repo, on) {
+  const d = new Date(), two = (n) => String(n).padStart(2, "0");
+  // Named by the second: unique without asking, and a list of leftovers reads in order.
+  const branch = `thread-${two(d.getFullYear() % 100)}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const path = `${await worktreesRoot(on)}/${repo.name}/${branch}`;
+  const r = await exec("git", ["worktree", "add", "-b", branch, path, "HEAD"], { cwd: repo.top, on, timeout: 600_000 });
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "git worktree add failed.");
+  return `${path}/${repo.prefix}`.replace(/\/+$/, "");
+}
+
 export default class NewThread extends View {
   init(_props, cx) {
     if (shared("projects") == null) setShared("projects", SEED);
@@ -60,7 +100,10 @@ export default class NewThread extends View {
     this.agents = shared(KNOWN)?.[this.machine ?? ""] ?? [];
     this.pick = this.lastAgent();
     this.userPicked = false; // the person chose an agent here: keep it over the remembered one
-    this.worktree = false;
+    this.repos = {}; // project id (projects()) -> its repo (repoOf), null outside git; absent while looking
+    this.hubs = {}; // project id -> true when other projects' repos sit inside its folder
+    this.choice = {}; // project id -> the worktree switch, once the person has set it
+    this.busy = false; // making the worktree
     try { this.used = JSON.parse(localStorage.getItem("used") ?? "{}") ?? {}; } catch { this.used = {}; }
     // Work usually goes to another project: start on the first one that isn't the shown space.
     this.current = start?.id ?? null;
@@ -81,6 +124,41 @@ export default class NewThread extends View {
     this.handle.focus();
     cx.timer.after(300, () => this.refocus());
     this.loadAgents(cx, this.machine);
+    this.looks = {};
+    for (const p of this.projects()) this.look(cx, p);
+  }
+
+  // Reads a project's repo once; start() waits on the same promise, so a fast Enter gets the same answer.
+  look(cx, s) {
+    return (this.looks[s.id] ??= new Promise((done) => cx.spawn(async (cx) => {
+      const on = s.machine ?? null;
+      const repo = await repoOf(s.folder, on);
+      if (repo) {
+        const under = [...spaces(), ...(shared("projects") ?? [])]
+          .filter((p) => mach(p) === on && key(p.folder).startsWith(key(s.folder) + "\\"));
+        const inner = await Promise.all(under.map((p) => repoOf(p.folder, on)));
+        this.hubs[s.id] = inner.some((r) => r && key(r.main) !== key(repo.main));
+      }
+      this.repos[s.id] = repo;
+      done();
+      cx.notify();
+    })));
+  }
+
+  // On for a project that is a repo of its own. Off where a worktree would be the wrong copy: a hub
+  // (the projects inside it are other repos, so they would be missing), a folder inside a bigger
+  // repo, or a space that already is a worktree.
+  byDefault(id) {
+    const r = this.repos[id];
+    return Boolean(r) && !r.prefix && !r.linked && !this.hubs[id];
+  }
+
+  ownWorktree(p) {
+    return Boolean(p && this.repos[p.id]) && (this.choice[p.id] ?? this.byDefault(p.id));
+  }
+
+  toggleWorktree(p) {
+    if (!this.busy && p && this.repos[p.id]) this.choice[p.id] = !this.ownWorktree(p);
   }
 
   // Projects saved before they recorded a machine: one at or under an open space's folder on
@@ -197,7 +275,24 @@ export default class NewThread extends View {
     return this.choices()[this.pick] ?? SHELL;
   }
 
-  start(_cx, chosen) {
+  // Opens a saved project's space in the project's own folder and starts the thread in `folder`, its
+  // worktree. space.new can't do both: its folder is where every later thread of the space starts. So
+  // the space opens on a shell, which closes once the thread is there.
+  async openSpace(cx, p, folder, argv) {
+    const before = new Set(spaces().map((s) => s.id));
+    run("space.new", { name: p.name, folder: p.folder, machine: p.machine ?? "", focus: false });
+    const deadline = Date.now() + 15_000;
+    let s;
+    while (!(s = spaces().find((x) => !before.has(x.id) && same(x, p)))?.tabs.length) {
+      if (Date.now() >= deadline) throw new Error(`${p.name} did not open. Its worktree is ready in ${folder}.`);
+      await cx.sleep(50);
+    }
+    run("tab.new", { space: s.id, folder, argv });
+    run("tab.close", { id: s.tabs[0].id, confirmed: true });
+  }
+
+  start(cx, chosen) {
+    if (this.busy) return;
     if (!chosen && this.at >= this.projects().length) { this.newProject(); return; }
     const target = chosen ?? this.target();
     if (!target) return;
@@ -206,17 +301,26 @@ export default class NewThread extends View {
     localStorage.setItem("agent", agent.key);
     this.used[target.kind === "space" && target.machine ? `space:${target.id}` : key(target.folder)] = Date.now();
     localStorage.setItem("used", JSON.stringify(this.used));
-    closeOverlay(props().overlay);
-    if (target.kind === "saved") {
-      run("space.new", { name: target.name, folder: target.folder, argv, machine: target.machine ?? "" });
-    } else if (this.worktree) {
-      // No folder: the worktree mod takes the repo from the chosen space.
-      const space = spaces().find((s) => s.id === target.id);
-      openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280,
-        props: { space: target.id, action: "new", branch: `thread-${(space?.tabs.length ?? 0) + 1}`, tab: agent.name, argv } });
-    } else {
-      run("tab.new", { space: target.id, argv });
-    }
+    const overlay = props().overlay;
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await this.look(cx, target);
+        // Always name the folder: without one, tab.new starts in the shown thread's, which may be a worktree.
+        const own = this.ownWorktree(target);
+        const folder = own ? await addWorktree(this.repos[target.id], target.machine) : target.folder;
+        if (target.kind === "space") run("tab.new", { space: target.id, argv, ...(folder ? { folder } : {}) });
+        else if (own) await this.openSpace(cx, target, folder, argv);
+        else run("space.new", { name: target.name, folder, argv, machine: target.machine ?? "" });
+        closeOverlay(overlay);
+      } catch (error) {
+        // A toast, not a line in the dialog: the person may have closed it while git was working.
+        notify({ title: "Thread not started", body: String(error?.message ?? error), level: "error" });
+        this.busy = false;
+        cx.notify();
+      }
+    });
   }
 
   keys(e, cx) {
@@ -243,8 +347,7 @@ export default class NewThread extends View {
         this.follow(cx);
       }
     } else if (mod.alt && k === "w") {
-      if (this.target()?.kind !== "space") return;
-      this.worktree = !this.worktree;
+      this.toggleWorktree(this.target());
     } else if (k === "escape") {
       // Esc clears the search first, then closes.
       if (this.input.value()) { this.input.set_value(""); this.at = this.firstElsewhere(); }
@@ -380,8 +483,8 @@ export default class NewThread extends View {
         .child(svg(`${ICONS}/x.svg`).size(11))));
 
     // Where the thread will start: machine / project (/ new worktree), then its folder.
-    const wtOk = target?.kind === "space";
-    const wtOn = this.worktree && wtOk;
+    const wtOk = Boolean(target && this.repos[target.id]);
+    const wtOn = this.ownWorktree(target);
     const sep = () => div().flex_none().text_color("#4b4d53").child("/");
     const where = onAdd
       ? v_flex().flex_1().min_w(0).gap(1)
@@ -399,14 +502,15 @@ export default class NewThread extends View {
     const toggle = h_flex().id("worktree").h(28).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
       .text_size(12).text_color(wtOn ? t.foreground : t.dim).opacity(wtOk ? 1 : 0.4)
       .when(wtOk, (el) => el.hover((s) => s.bg(HOVER).text_color(t.foreground)))
-      .tooltip(wtOk ? "Give the thread its own branch and folder (git worktree)" : "Unopened projects start in their own folder")
-      .on_click((_e, cx) => { if (wtOk) this.worktree = !this.worktree; this.refocus(); cx.notify(); })
+      .tooltip(wtOk ? "Give the thread its own branch and folder (git worktree), from the project's last commit"
+        : "Needs a git repo with a commit")
+      .on_click((_e, cx) => { this.toggleWorktree(target); this.refocus(); cx.notify(); })
       .child(div().relative().w(26).h(16).flex_none().rounded(8).bg(wtOn ? t.accent : "#FFFFFF14")
         .child(div().absolute().top(2).left(wtOn ? 12 : 2).size(12).rounded_full().bg(wtOn ? "#FFFFFF" : "#C9CBD0")
           .transition("left", { duration: 180, easing: "ease-out" })))
       .child("Worktree").child(kbd("Alt W"));
 
-    const label = onAdd ? "Continue" : `Start in ${target.name}`;
+    const label = this.busy ? "Starting…" : onAdd ? "Continue" : `Start in ${target.name}`;
     // The one primary style (as Create and Commit), with its key inside.
     const startBtn = h_flex().id("start").h(30).pl(12).pr(8).gap(8).flex_none().items_center().rounded(8)
       .bg(t.solid).text_color(t.solid_foreground).text_size(13).font_semibold().cursor_pointer()
