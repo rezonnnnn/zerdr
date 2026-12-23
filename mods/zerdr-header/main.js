@@ -118,7 +118,7 @@ export default class ThreadHeader extends View {
     const archive = () => {
       const id = tab.id;
       run("tab.settle", { id });
-      notify({ title: "Archived · click to undo", body: title, level: "info", timeout: 6000, action: { name: "tab.unsettle", args: { id } } });
+      notify({ title: "Archived · click to undo", body: title, level: "info", timeout: 10000, action: { name: "tab.unsettle", args: { id } } });
     };
 
     const w = window();
