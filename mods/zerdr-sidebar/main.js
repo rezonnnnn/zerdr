@@ -7,7 +7,7 @@
 
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc, exec, readTextFile, home } from "herdr";
+import { spaces, panes, agents, terminals, focused, run, theme, layout, setAgentOrder, openOverlay, nextCommand, setShared, shared, hc, exec, readTextFile, home, notify, checking } from "herdr";
 import { Press } from "./press.js";
 
 // A machine's display name and colour, the same in every window: ~/.claude/setup/machines.json maps
@@ -46,26 +46,31 @@ function tile(name, icon, color) {
   const ch = (s.match(/[A-Za-z0-9]/)?.[0] ?? s.trim()[0] ?? "?").toUpperCase();
   return box.bg(HUES[h % HUES.length]).text_size(10).font_bold().text_color(TILE_INK).child(ch);
 }
-// A card's project line: the project, then where the thread's folder sits inside it, as the last
-// two folder levels ("Hub / web / docs", "Hub / … / api / src"). Just the project when the thread
-// runs at the project's root or outside it (a worktree). zerdr-sidebar and zerdr-agents keep copies.
-function crumbs(name, root, cwd) {
+// A card's project line, { left, mid, right, branch }: the project, its git branch after a branch icon (none
+// outside a repo), then where the thread's folder sits, as the last two folder levels ("Hub ⎇ main /
+// web / docs"). A repo inside the project comes before its own branch ("Hub / web ⎇ main / docs"):
+// `inside` is the folder's path within its repo (shared "threads.inside"); until it is known the branch
+// is left out, since it could be either's. No folders at the project's root or outside it (a worktree).
+// right takes what left and mid leave, cut in its middle, so both ends of a branch show.
+// zerdr-sidebar and zerdr-agents keep copies.
+// Caps for the project and the repo's folder: a minimum each, more when the rest is short. The text has
+// 186 px at the 272 px sidebar, less the corner's own width; count 7 px a character.
+const nameCap = (l, corner) => Math.max(l.mid ? 40 : 56, 186 - corner - 7 * (l.mid + l.right).length);
+const midCap = (l, corner) => Math.max(60, 146 - corner - 7 * l.right.length);
+function crumbs(name, root, cwd, branch, inside) {
   const parts = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean);
+  const join = (l) => (l.length > 2 ? ["…", ...l.slice(-2)] : l).map((x) => ` / ${x}`).join("");
   const r = parts(root), c = parts(cwd);
-  if (!r.length || c.length <= r.length || r.some((x, i) => x.toLowerCase() !== c[i].toLowerCase())) return name;
-  const rest = c.slice(r.length);
-  return [name, ...(rest.length > 2 ? ["…", ...rest.slice(-2)] : rest)].join(" / ");
+  const under = r.length && c.length > r.length && r.every((x, i) => x.toLowerCase() === c[i].toLowerCase());
+  const rest = under ? c.slice(r.length) : [];
+  if (!branch || (rest.length && inside == null)) return { left: name, mid: "", right: join(rest), branch: false };
+  const at = Math.max(0, rest.length - parts(inside).length); // folders above the repo's root
+  return { left: name, mid: at ? ` / ${rest[at - 1]}` : "", right: branch + join(rest.slice(at)), branch: true };
 }
 const ICON_GUTTER = 21; // a card's left edge sits this far left of INDENT: its title starts there, flush with
 // the tiles, and the tiles' names start at INDENT (zerdr-agents keeps the same)
 // Neutral fills over `chrome`: hover, and the shown thread's selection (with a 1 px inner ring).
-// HOVER_FILL / SEL_FILL are the same fills flattened, for the gradient under the hover actions.
 const HOVER = "#FFFFFF08", SEL = "#FFFFFF0F", RING = "#FFFFFF0A", HAIR = "#FFFFFF0F";
-const HOVER_FILL = "#1b1b1d", SEL_FILL = "#222224";
-const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
-// A layer filling its parent that fades from clear (left) to `color`, solid from `at` (0-1) on.
-const fade = (color, at) => globalThis.window.paint_path(RECT(),
-  Background.linear_gradient(90, Background.stop(color + "00", 0), Background.stop(color, at))).absolute().top(0).left(0).size_full();
 // This block's fixed height around its rows: search row (mt 8 + 30 + mb 6), list padding (pt 4 + FADE_PX).
 const HEAD_PX = 44, LIST_PAD = 24;
 // The light braille "dots" spinner (2-4 of 6 dots lit): it reads as motion. The 8-dot set with 7 lit
@@ -142,8 +147,8 @@ function footerBg(screen) {
 const PHASE_TIP = { working: "Working", agents: "Background work running", blocked: "Needs you", done: "All work done" };
 
 // Total time an agent has worked in a tab ("1h 12m"). herdr only gives the current run's start
-// (working_since), so runs are added up here: { acc, since, seen } per tab, kept in localStorage
-// and shared as "threads.worked" ({ tab: { acc, since } }) for zerdr-agents.
+// (working_since), so runs are added up here: { acc, since, from, seen } per tab, kept in localStorage
+// and shared as "threads.worked" ({ tab: { acc, since, from } }, from = the last run's start) for zerdr-agents.
 const fmtWorked = (ms) => {
   const m = Math.floor(ms / 60000);
   if (m < 1) return "<1m";
@@ -151,7 +156,7 @@ const fmtWorked = (ms) => {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 const workedMs = (r) => (r ? r.acc + (r.since ? Date.now() - r.since : 0) : 0);
-// Time since a thread last changed state ("2h ago"), for its second line.
+// Time since `at` ("2h ago"), for a tooltip.
 const fmtAgo = (at) => {
   if (!at) return "";
   const m = Math.floor((Date.now() - at) / 60000);
@@ -160,6 +165,7 @@ const fmtAgo = (at) => {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
 };
+const fmtSince = (at) => fmtAgo(at).replace(/ ago$/, "").replace("just now", "<1m"); // the card's corner
 
 // Sliding rows (FLIP). Each render lays rows out from their measured heights; a row whose place
 // changed is drawn one frame at its old place (instant), then released so .transition slides it
@@ -289,7 +295,7 @@ export default class ThreadsSidebar extends View {
     try { this.foldedM = new Set(JSON.parse(localStorage.getItem("foldedM") ?? "[]")); } catch { this.foldedM = new Set(); }
     this.hoverHead = null; // the header under the mouse: shows its fold chevron and actions
     this.archivedOpen = localStorage.getItem("archivedOpen") === "1";
-    // Needs-you threads already looked at: { tab: changed_at when seen }. A new ask (changed_at moves) shows the dot again.
+    // Needs-you threads already looked at: { tab: askAt() when seen }. A new ask (askAt() moves) shows the dot again.
     try { this.seenAsk = JSON.parse(localStorage.getItem("seenAsk") ?? "{}") ?? {}; } catch { this.seenAsk = {}; }
     try { this.worked = JSON.parse(localStorage.getItem("worked") ?? "{}") ?? {}; } catch { this.worked = {}; }
     this.workedShared = false;
@@ -297,8 +303,9 @@ export default class ThreadsSidebar extends View {
     cx.timer.every(60000, (cx) => { localStorage.setItem("worked", JSON.stringify(this.worked)); cx.notify(); });
     // Background work: every 8 s, read the visible screen of each agent whose turn is over.
     this.bg = {};
-    cx.timer.every(8000, (cx) => this.scanBg(cx));
+    cx.timer.every(8000, (cx) => { this.scanBg(cx); this.scanRepos(cx); });
     this.scanBg(cx);
+    this.scanRepos(cx);
     // keys.json: "zerdr-sidebar.next" / ".prev" walk the list exactly as it is drawn.
     cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "next" || c === "prev") this.cycle(c === "next" ? 1 : -1); } });
     // Machine names: read once now, again every 5 min (a renamed machine, a new remote).
@@ -333,8 +340,10 @@ export default class ThreadsSidebar extends View {
   scanBg(cx) {
     if (this.scanning) return;
     this.scanning = true;
-    const open = new Set(spaces().flatMap((s) => s.tabs.filter((x) => !x.settled && x.status !== "working" && x.status !== "blocked").map((x) => x.id)));
-    const leads = panes().filter((p) => open.has(p.tab) && p.terminal && p.app === "claude-code").map((p) => p.terminal);
+    // Archived ones only while they have background work, and once at startup and after each turn: they are many.
+    const open = new Map(spaces().flatMap((s) => s.tabs.filter((x) => x.status !== "working" && x.status !== "blocked").map((x) => [x.id, x])));
+    const leads = panes().filter((p) => open.has(p.tab) && p.terminal && p.app === "claude-code" && (!open.get(p.tab).settled || this.bg?.[p.terminal] || this.bgAsked?.[p.terminal] !== (this.worked[p.tab]?.seen ?? 0))).map((p) => p.terminal);
+    this.bgAsked = Object.fromEntries(panes().filter((p) => p.terminal && open.has(p.tab)).map((p) => [p.terminal, this.worked[p.tab]?.seen ?? 0]));
     cx.spawn(async (cx) => {
       const next = {};
       for (const t of leads) {
@@ -353,27 +362,63 @@ export default class ThreadsSidebar extends View {
     });
   }
 
-  // Close finished runs and open new ones. A run ends when its tab's state changed (changed_at),
-  // else the last time it was seen working. Shares only when a run starts or ends.
+  // Where a thread's folder sits inside its repo, asked once per folder, for threads below their
+  // project's folder: a hub's repos have their own branches (crumbs). Shares "threads.inside".
+  scanRepos(cx) {
+    if (checking()) return;
+    this.inside ??= {}; // null while asked
+    this.insideNext ??= {}; // when to ask again after a failure
+    const at = new Map(spaces().flatMap((s) => s.tabs.map((x) => [x.id, s])));
+    const low = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    for (const p of panes()) {
+      const s = at.get(p.tab), key = `${s?.machine ?? ""}|${p.cwd}`;
+      if (!s || !p.branch || key in this.inside || Date.now() < (this.insideNext[key] ?? 0) || !low(p.cwd).startsWith(low(s.folder) + "/")) continue;
+      this.inside[key] = null;
+      cx.spawn(async (cx) => {
+        const r = await exec("git", ["rev-parse", "--show-prefix"], { cwd: p.cwd, on: s.machine }).catch(() => null);
+        if (r?.code !== 0) { delete this.inside[key]; this.insideNext[key] = Date.now() + 60000; return; }
+        this.inside[key] = r.stdout.trim();
+        setShared("threads.inside", { ...this.inside });
+        cx.notify();
+      });
+    }
+  }
+
+  // Close finished runs and open new ones. A run ends when its agent's state changed (since),
+  // else its tab's, else when last seen working. Shares only when a run starts or ends.
   track() {
     const now = Date.now();
     let changed = !this.workedShared;
+    const all = agents();
     for (const tab of spaces().flatMap((sp) => sp.tabs)) {
-      const ws = tab.working_since;
       const r = this.worked[tab.id] ??= { acc: 0, since: null, seen: null };
+      // Its agents' times come first: the tab's own are empty after an app restart, and on a remote
+      // machine they restart at each reconnect.
+      const times = all.filter((a) => a.tab === tab.id && a.status === tab.status && a.since).map((a) => a.since);
+      const since = times.length ? Math.max(...times) : null;
+      // The run ends with its last agent, which may stop while another one is waiting for you.
+      const stops = all.filter((a) => a.tab === tab.id && a.status !== "working" && a.since).map((a) => a.since);
+      const stop = stops.length ? Math.max(...stops) : null;
+      const works = all.filter((a) => a.tab === tab.id && a.status === "working" && a.since).map((a) => a.since);
+      const ws = works.length ? Math.min(...works) : tab.working_since ?? (tab.status === "working" ? r.since : null);
       if (r.since && r.since !== ws) {
-        const end = ws ? (r.seen ?? r.since) : Math.max(r.since, tab.changed_at ?? r.seen ?? r.since);
+        const end = ws ? Math.min(r.seen ?? r.since, ws) : Math.max(r.since, stop ?? tab.changed_at ?? r.seen ?? r.since);
         r.acc += Math.max(0, end - r.since);
         r.since = null;
+        if (!ws) r.seen = since ?? end;
         changed = true;
       }
-      if (ws && !r.since) { r.since = ws; changed = true; }
-      if (ws) r.seen = now;
+      if (ws && !r.since) { r.since = r.from = ws; changed = true; }
+      if (tab.status === "working") r.seen = now;
+      else if (["done", "blocked"].includes(tab.status)) { // it may have run while this mod did not
+        const at = since ?? (r.seen ? 0 : tab.changed_at ?? now);
+        if (at > (r.seen ?? 0)) { r.seen = at; changed = true; }
+      }
     }
     if (changed) {
       this.workedShared = true;
       localStorage.setItem("worked", JSON.stringify(this.worked));
-      setShared("threads.worked", Object.fromEntries(Object.entries(this.worked).map(([k, r]) => [k, { acc: r.acc, since: r.since }])));
+      setShared("threads.worked", Object.fromEntries(Object.entries(this.worked).map(([k, r]) => [k, { acc: r.acc, since: r.since, from: r.from }])));
     }
   }
 
@@ -389,15 +434,17 @@ export default class ThreadsSidebar extends View {
   }
 
   // Inbox: one flat list across projects, in two sections. Working = anything still running;
-  // Done = the rest, needs-you pinned first (the turn is over either way). Each newest first. nav =
-  // the walk for the keys and agent.next. Search matches title, preview and project.
+  // Done = the rest, needs-you pinned first (the turn is over either way). Done is newest first. nav =
+  // the walk for the keys and agent.next. Search matches title, preview, project and branch.
   model() {
     const allPanes = panes();
     const all = terminals();
     const q = this.q;
-    const byRecent = (a, b) => (b.tab.changed_at ?? 0) - (a.tab.changed_at ?? 0) || a.tab.index - b.tab.index;
+    // By the time the card shows; Herdr's changed_at is empty after an app restart.
+    const last = ({ tab }) => this.worked[tab.id]?.seen ?? tab.changed_at ?? 0;
+    const byRecent = (a, b) => last(b) - last(a) || a.tab.index - b.tab.index;
     const items = spaces().flatMap((space) => space.tabs.map((tab) => ({ tab, space, d: this.describe(tab, space, allPanes, all) })))
-      .filter(({ d, space }) => !q || `${d.title} ${d.preview} ${space.name}`.toLowerCase().includes(q));
+      .filter(({ d, space }) => !q || `${d.title} ${d.preview} ${space.name} ${d.branch ?? ""}`.toLowerCase().includes(q));
     const open = items.filter((i) => !i.tab.settled);
     const asks = (i) => i.d.phase === "blocked"; // needs you: pinned above every machine
     const busy = (i) => ["working", "agents"].includes(i.d.phase);
@@ -405,9 +452,9 @@ export default class ThreadsSidebar extends View {
     const at = new Map(spaces().map((s, n) => [s.id, n]));
     const byGroup = (a, b) => (a.space.machine ? 1 : 0) - (b.space.machine ? 1 : 0)
       || (a.space.machine ?? "").localeCompare(b.space.machine ?? "") || at.get(a.space.id) - at.get(b.space.id);
-    const working = open.filter(busy).sort((a, b) => byGroup(a, b) || byRecent(a, b));
+    const working = open.filter(busy).sort((a, b) => byGroup(a, b) || a.tab.index - b.tab.index);
     const done = open.filter((i) => !busy(i)).sort((a, b) => asks(b) - asks(a) || byGroup(a, b) || byRecent(a, b));
-    const archived = items.filter((i) => i.tab.settled).sort((a, b) => (b.tab.settled ?? 0) - (a.tab.settled ?? 0));
+    const archived = items.filter((i) => i.tab.settled).sort((a, b) => (b.tab.settled_at ?? 0) - (a.tab.settled_at ?? 0));
     // nav: the keys' walk, top to bottom as drawn. Done (this panel, folded machines skipped),
     // then Working in the Agents panel's order (zerdr-agents publishes it as "agents.order"),
     // only the threads it draws.
@@ -441,7 +488,7 @@ export default class ThreadsSidebar extends View {
       grew = false;
       for (const t of all) if (t.parent && own.has(t.parent) && !own.has(t.address) && t.state === "live") { own.add(t.address); subs++; grew = true; }
     }
-    const branch = lead?.branch ?? mine.find((p) => p.branch)?.branch ?? null;
+    const branch = lead?.branch ?? null;
     return { title, preview, cwd: lead?.cwd ?? null, live: live && live !== title ? live : null, program: lead?.program ?? null, branch, subs, phase: phase(tab, allPanes, all) };
   }
 
@@ -487,12 +534,12 @@ export default class ThreadsSidebar extends View {
     const hov = this.hoverHead === key;
     return this.hoverable(this.slide.apply(div().id(id), key), key).relative().flex_none().my(2).h(26).px(8).rounded(6)
       .flex().items_center().gap(4).cursor_pointer().text_size(12).font_medium()
-      .text_color(hov ? t.muted : t.idle)
+      .text_color(hov ? t.muted : t.dim)
       .hover((s) => s.bg(HOVER))
       .tooltip(tip)
       .on_click((_e, cx) => { onToggle(); cx.notify(); })
       .child(div().min_w(0).truncate().child(label))
-      .child(div().flex_none().text_color(t.idle).child(String(n)))
+      .child(div().flex_none().text_color(t.dim).child(String(n)))
       .when(hov || shut, (el) => el.child(svg(`${ICONS}/${shut ? "chevron-right" : "chevron-down"}.svg`).size(12).flex_none()));
   }
 
@@ -509,7 +556,7 @@ export default class ThreadsSidebar extends View {
   // Needs you: the threads waiting on the person, from every machine. It never folds.
   asksHead(t, n, key) {
     return this.slide.apply(div().id("hn-asks"), key).relative().flex_none().my(2).h(26).px(8)
-      .flex().items_center().gap(4).text_size(12).font_medium().text_color(t.idle)
+      .flex().items_center().gap(4).text_size(12).font_medium().text_color(t.dim)
       .child(div().min_w(0).truncate().child("Needs you")).child(div().flex_none().child(String(n)));
   }
 
@@ -523,13 +570,13 @@ export default class ThreadsSidebar extends View {
   }
 
   // Three lines on one grid, the same card as zerdr-agents' Working cards (keep the two in step):
-  // the project (its tile); the title (13 px medium, from the project name's edge) and the state
-  // marker in the shared right column; the machine (its tile and machineName()),
-  // time worked and the harness logo. The title is flush with the tiles; their names start at INDENT. The branch is in the
-  // tooltip, and the header's branch chip shows it for the open thread. Unread (a new ask, or finished and not opened) is a blue dot in the indent,
-  // never a bolder title, so nothing reflows when it is read; the marker fades to 50% once seen.
-  // Hover lays Rename / Archive over the row's right end on a gradient of the row's own fill, so
-  // the title tucks under without a hard edge and nothing re-truncates.
+  // the project and branch (its tile), with the corner on the right; the title alone (13 px medium);
+  // the machine (its tile and machineName()) and the harness logo. The title is flush with the
+  // tiles; their names start at INDENT. The corner says one thing: how long it has needed you (its
+  // section names the state) or "Done", with the marker, else the time since it was last active; on hover, Rename and Archive take its
+  // place. Only the project line gives them room, so the title never moves or re-truncates. A long
+  // project line truncates; the tooltip has the full branch. Unread (a new ask, or finished and not
+  // opened) is a blue dot in the indent, never a bolder title, so nothing reflows when it is read.
   row(t, item, shownTab) {
     const { tab, space, d } = item;
     const on = tab.id === shownTab;
@@ -538,15 +585,19 @@ export default class ThreadsSidebar extends View {
     const machine = machineName(space.machine); // the same name in every window
     const done = () => { this.hovered = null; };
     const ms = workedMs(this.worked[tab.id]);
-    const ask = d.phase === "blocked" && this.seenAsk[tab.id] !== (tab.changed_at ?? 0);
+    const last = this.worked[tab.id]?.seen; // when its last run ended: kept across restarts, unlike changed_at
+    const ask = d.phase === "blocked" && this.seenAsk[tab.id] !== this.askAt(tab);
     const fresh = ask || unseen;
-    const mark = d.phase === "blocked" || d.phase === "done" ? d.phase : null;
-    const tip = d.phase === "blocked" ? `Needs you · ${fmtAgo(tab.changed_at)}` : ms ? `Last active ${fmtAgo(tab.changed_at)}` : "Not started";
+    const busy = ["working", "agents"].includes(d.phase);
+    const state = d.phase === "blocked" ? "Needs you" : unseen ? "Done" : null;
+    const word = state === "Done" ? state : last && !busy ? fmtSince(last) : "";
+    const corner = Math.max(45, word.length * 8 + (state || busy ? 21 : 0)); // px, never under the hover actions' width
+    const tip = d.phase === "blocked" ? `Needs you · ${fmtAgo(last)}` : last ? [`Last active ${fmtAgo(last)}`, ms ? `Worked ${fmtWorked(ms)}` : null].filter(Boolean).join("\n") : "No runs recorded";
     const btn = (id, icon, label, cmd) => this.hbtn(id, icon, label, (cx) => { run(cmd, { id: tab.id }); done(); cx.notify(); }, 22);
     return this.slide.apply(div().id(`th-${tab.id}`), tab.id).relative().flex_none().my(2).pl(INDENT - ICON_GUTTER).pr(8).h(ROW_PX).rounded(8)
       .flex().flex_col().justify_center().gap(3).cursor_pointer()
       .when(!on, (el) => el.hover((s) => s.bg(HOVER)))
-      .tooltip([d.title, `${machine} / ${space.name}`, d.branch ? `Branch ${d.branch}` : null, PHASE_TIP[d.phase], tip].filter(Boolean).join("\n"))
+      .tooltip([d.title, `${machine} / ${space.name}`, d.branch ? `Branch ${d.branch}` : null, d.cwd ? `Folder ${d.cwd}` : null, last && d.phase !== "blocked" ? PHASE_TIP[d.phase] : null, tip].filter(Boolean).join("\n"))
       .on_hover((h, cx) => {
         if (h) this.hovered = tab.id;
         else if (this.hovered === tab.id) this.hovered = null;
@@ -556,27 +607,34 @@ export default class ThreadsSidebar extends View {
       // Unread: the blue dot in the card's 14 px left padding, level with the title.
       .child(div().id(`unread-${tab.id}`).absolute().left(4).top(30).size(6).rounded_full().bg(t.accent)
         .opacity(fresh ? 1 : 0).transition("opacity", { duration: 600, easing: "ease-out" }))
-      .child(this.meta(t, crumbs(space.name, space.folder, d.cwd)))
-      .child(h_flex().items_center().gap(8)
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium()
-        .text_color(on || fresh ? t.foreground : t.muted)
-        .child(d.title))
-      .when(Boolean(mark), (el) => el.child(div().id(`dot-${tab.id}`).flex_none().opacity(fresh ? 1 : 0.5)
-        .transition("opacity", { duration: 1200, easing: "ease-out" })
-        .tooltip(d.phase === "blocked" ? (ask ? "Needs you" : "Needs you · seen") : unseen ? "Finished · not opened yet" : "Finished · seen")
-        .child(this.marker(t, mark, tab.id)))))
       .child(h_flex().h(16).items_center().gap(8)
-        .child(this.meta(t, machine, space.machine ? "server" : "monitor", machineColor(space.machine)).flex_1().min_w(0))
-        .when(ms > 0, (el) => el.child(div().flex_none().text_size(12).text_color(t.idle).tooltip("Time worked").child(fmtWorked(ms))))
-        .child(this.harness(t, d, tab.id)))
-      // The gradient is painted, and paint ignores rounded clipping, so it is inset 4 px from the
-      // row's edges to stay inside its 8 px corners; the strip outside it is the row's own fill.
-      .when(hover, (el) => el.child(div().absolute().right(0).top(0).h_full().w(88)
-        .child(div().absolute().top(4).bottom(4).left(0).right(4).child(fade(on ? SEL_FILL : HOVER_FILL, 0.4)))
-        .child(h_flex().absolute().right(0).top(0).h_full().items_center().justify_end().gap(1).pr(5)
+        .child(this.meta(t, space.name, null, null, crumbs(space.name, space.folder, d.cwd, d.branch, shared("threads.inside")?.[`${space.machine ?? ""}|${d.cwd}`]), corner).flex_1().min_w(0))
+        .when(hover, (el) => el.child(h_flex().flex_none().items_center().gap(1).mr(-3)
           .when(Boolean(tab.settled), (x) => x.child(btn(`unarc-${tab.id}`, "archive", "Unarchive", "tab.unsettle")))
           .when(!tab.settled, (x) => x.child(btn(`ren-${tab.id}`, "square-pen", "Rename (F2)", "tab.rename"))
-            .child(btn(`arc-${tab.id}`, "archive", "Archive", "tab.settle"))))));
+            .child(this.hbtn(`arc-${tab.id}`, "archive", "Archive", (cx) => { this.archive(tab, d.title); done(); cx.notify(); }, 22)))))
+        .when(!hover && Boolean(state), (el) => el.child(h_flex().id(`state-${tab.id}`).flex_none().items_center().gap(5)
+          .opacity(fresh ? 1 : 0.7).transition("opacity", { duration: 1200, easing: "ease-out" })
+          .child(div().text_size(12).font_medium().text_color(state === "Done" ? t.done : t.blocked).child(word))
+          .child(this.marker(t, state === "Done" ? "done" : "blocked", tab.id))))
+        // An archived thread's agent keeps running.
+        .when(!hover && busy, (el) => el.child(this.marker(t, d.phase, tab.id)))
+        .when(!hover && !state && !busy && Boolean(last), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(word))))
+      .child(div().min_w(0).truncate().text_size(13).font_medium()
+        .text_color(on || fresh ? t.foreground : t.muted)
+        .child(d.title))
+      .child(h_flex().h(16).items_center().gap(8)
+        .child(this.meta(t, machine, space.machine ? "server" : "monitor", machineColor(space.machine)).flex_1().min_w(0))
+        .child(this.harness(t, d, tab.id)));
+  }
+
+  // When a thread began to need you: the end of its last run, which outlives an app restart.
+  askAt(tab) { return this.worked[tab.id]?.seen ?? tab.changed_at ?? 0; }
+
+  // The same undo toast as the header's Archive.
+  archive(tab, title) {
+    run("tab.settle", { id: tab.id });
+    notify({ title: "Archived · click to undo", body: title, level: "info", timeout: 10000, action: { name: "tab.unsettle", args: { id: tab.id } } });
   }
 
   // Bottom line, right end: the agent harness's logo in the marker's 16 px column (its name as the
@@ -590,11 +648,17 @@ export default class ThreadsSidebar extends View {
       .child(prog.icon ? glyph : prog.name);
   }
 
-  // A meta line (project, machine): its tile at the card's edge, 12 px `idle` text from INDENT.
-  meta(t, text, icon, color) {
+  // A meta line (project, machine): its tile at the card's edge, 12 px `dim` text from INDENT.
+  // The tile takes its letter and hue from `text` alone, so a project's colour holds on every branch.
+  meta(t, text, icon, color, line, corner = 0) {
     return h_flex().h(16).items_center()
       .child(div().w(ICON_GUTTER).flex_none().flex().items_center().child(tile(text, icon, color)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.idle).child(text));
+      .child(h_flex().flex_1().min_w(0).text_size(12).text_color(t.dim)
+        .when(!line?.right, (el) => el.child(div().flex_1().min_w(0).truncate().child(line?.left ?? text)))
+        .when(Boolean(line?.right), (el) => el.child(div().flex_none().max_w(nameCap(line, corner)).truncate().child(line.left))
+          .when(Boolean(line.mid), (x) => x.child(div().flex_none().max_w(midCap(line, corner)).truncate().child(line.mid)))
+          .when(line.branch, (x) => x.child(svg("mods/zerdr-header/icons/branch.svg").size(11).mx(4).flex_none().text_color(t.dim)))
+          .child(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(line.right))));
   }
 
   // The same order as the open sidebar: needs you, the rest, a hairline, Working.
@@ -610,7 +674,7 @@ export default class ThreadsSidebar extends View {
         .hover((s) => s.bg(HOVER))
         .tooltip([`${d.title} · ${space.name}`, PHASE_TIP[d.phase]].filter(Boolean).join("\n"))
         .on_click(() => this.select(space, tab))
-        .child(this.marker(t, d.phase, `rail-${tab.id}`)));
+        .child(div().opacity(d.phase === "done" && tab.status !== "done" ? 0.5 : 1).child(this.marker(t, d.phase, `rail-${tab.id}`))));
     if (firstBusy > 0) rows.splice(firstBusy, 0, div().id("rail-hair").flex_none().w(20).h(1).my(4).bg(HAIR));
     return v_flex().id("root").size_full().bg(t.chrome)
       .child(v_flex().id("rail-list").size_full().items_center().py(8).gap(4).overflow_y_scroll().track_scroll(this.railScroll).children(rows));
@@ -623,8 +687,8 @@ export default class ThreadsSidebar extends View {
     this.track();
     const shownTab = focused()?.tab ?? null;
     const shownT = shownTab && spaces().flatMap((sp) => sp.tabs).find((x) => x.id === shownTab);
-    if (shownT?.status === "blocked" && this.seenAsk[shownTab] !== (shownT.changed_at ?? 0)) {
-      this.seenAsk[shownTab] = shownT.changed_at ?? 0;
+    if (shownT?.status === "blocked" && this.seenAsk[shownTab] !== this.askAt(shownT)) {
+      this.seenAsk[shownTab] = this.askAt(shownT);
       localStorage.setItem("seenAsk", JSON.stringify(this.seenAsk));
     }
     const q = this.q;
@@ -634,7 +698,7 @@ export default class ThreadsSidebar extends View {
     const at = new Map(nav.map((i, n) => [i.tab.id, n]));
     setAgentOrder(agents().filter((a) => at.has(a.tab)).sort((x, y) => at.get(x.tab) - at.get(y.tab)).map((a) => a.address));
 
-    if (narrow()) return this.rail(t, order, shownTab);
+    if (narrow()) { this.hovered = null; return this.rail(t, order, shownTab); }
     this.railShown = null;
 
     // Rows slide to new places; nothing moves on the first render or when the search changed.
@@ -662,6 +726,7 @@ export default class ThreadsSidebar extends View {
       plan.push({ key: "a:head", head: "a", n: archived.length });
       if (this.archivedOpen) for (const i of archived) plan.push({ key: i.tab.id, item: i });
     }
+    if (this.hovered && !plan.some((p) => p.key === this.hovered)) this.hovered = null; // it left from under the pointer
     this.slide.plan(plan.map((p) => p.key), 4, cx); // rows and headers carry my(2)
     // This block takes whatever height Working leaves (layout weight). Share the height its rows want
     // (measured, estimates until then, each with my(2)), so zerdr-agents grows only into spare room.

@@ -5,7 +5,7 @@ sources: layouts/Zerdr.json, keys.json, mods/zerdr-sidebar/main.js, mods/zerdr-a
 ---
 # Maintaining Zerdr
 
-Back to the [docs index](README.md). What each block looks like and does is in [RECIPE.md](../RECIPE.md); its "Watch out" section has the design traps (hover gradient, header height, icon list). This page covers the working loop and the traps between files.
+Back to the [docs index](README.md). What each block looks like and does is in [RECIPE.md](../RECIPE.md); its "Watch out" section has the design traps (header height, icon list). This page covers the working loop and the traps between files.
 
 ## Run it from the repo
 
@@ -39,9 +39,8 @@ Mods cannot import from each other, so these copies are kept in step by hand. Ch
 |---|---|
 | `press.js` (button press feedback) | identical in `zerdr-agents`, `zerdr-header`, `zerdr-sidebar`, `zerdr-viz` |
 | `machineName` | `zerdr-sidebar`, `zerdr-agents`, `zerdr-header`, `zerdr-new-thread` |
-| `machineColor`, `crumbs` (the card's project line), `INDENT` (35) | `zerdr-sidebar`, `zerdr-agents` |
+| `machineColor`, `crumbs`, `nameCap`, `midCap` (the card's project line), `INDENT` (35) | `zerdr-sidebar`, `zerdr-agents` |
 | `Slide`, `Glide`, `Reveal`, `FADE_PX`, `edge` (row motion, scroll into view, the bottom fade) | `zerdr-sidebar`, `zerdr-agents` |
 | Card height | `ROW_PX` in `zerdr-sidebar` = `CARD_PX` in `zerdr-agents` (66) |
-| `HOVER_FILL`, `SEL_FILL` | `zerdr-sidebar`: the hover and selection fills flattened over the theme's `chrome` (`#141416`); recompute them if `chrome` changes |
-| Shared-state keys (`threads.q`, `threads.px`, `threads.bg`, `threads.worked`, `projects`, `zerdr.machineNames`) | the mod that writes the key and every mod that reads it; `grep` the key name |
+| Shared-state keys (`threads.q`, `threads.px`, `threads.bg`, `threads.inside`, `threads.worked`, `projects`, `zerdr.machineNames`) | the mod that writes the key and every mod that reads it; `grep` the key name |
 | Key bindings | `keys.json`, the tooltips that name them (`zerdr-sidebar`, `zerdr-viz`), and the README's Keys table |
