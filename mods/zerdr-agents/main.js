@@ -5,8 +5,8 @@
 // (shared "threads.q") filters this list too. With no part it sizes its own block to its rows.
 // props().part: "list" or "footer" draws only that part; absent draws both.
 
-import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, shared, setShared, run, theme, props, layout } from "herdr";
 import { Press } from "./press.js";
 
@@ -58,21 +58,25 @@ function crumbs(name, root, cwd) {
 }
 const ICON_GUTTER = 21; // a card's left edge sits this far left of INDENT: title flush with the tiles, their names at INDENT
 const HOVER = "#FFFFFF08", SEL = "#FFFFFF0F", RING = "#FFFFFF0A", HAIR = "#FFFFFF0F";
+const SLIDE_MS = 340; // Slide's row transition
 const SUB_PX = 53; // a sub-agent row: py 6 + two lines
 // The light braille "dots" spinner (2-4 of 6 dots lit): it reads as motion. The 8-dot set with 7 lit
 // read as a drag grip, and any frame with a full column (⠇ ⠸ ⠧ ⠏) reads as a kebab menu at 15 px.
 // This set never fills a column: 3 or 4 dots, always spread over both.
 const BRAILLE = ["⠋", "⠙", "⠚", "⠞", "⠖", "⠦", "⠴", "⠲", "⠳", "⠓"];
-// The agents block grows to fit its rows, but never past SHARE of the sidebar below the
-// header (VIZ_PX): past that its list scrolls, so it never covers the threads list. The layout
-// does not hold the threads block's min against a large px sibling, so the cap lives here.
+// The agents block sits on the footer and grows upward to fit its rows. It may always take SHARE of
+// the room between header and footer, and more only where the threads list has height to spare
+// (its rows' height, shared as "threads.px"); past that its list scrolls. The layout does not hold
+// the threads block's min against a large px sibling, so the cap lives here.
 const MIN_PX = 90;
 const VIZ_PX = 60;
 const SHARE = 0.45;
 function capPx() {
   let h = 0;
   try { h = globalThis.window?.viewport_size?.()?.height ?? 0; } catch { h = 0; }
-  return h > 0 ? Math.max(MIN_PX, Math.floor((h - VIZ_PX) * SHARE)) : 320;
+  if (!(h > 0)) return 320;
+  const room = h - VIZ_PX - (find(layout(), "sidebar-foot")?.size?.px ?? 0);
+  return Math.floor(Math.max(MIN_PX, room * SHARE, room - (shared("threads.px") ?? room)));
 }
 
 function find(node, id) {
@@ -143,30 +147,61 @@ function phase(tab, allPanes, all) {
 class Slide {
   constructor(enterDy) { this.enterDy = enterDy; this.pos = null; this.h = new Map(); this.off = new Map(); this.fresh = new Set(); }
   reset() { this.pos = null; }
-  plan(keys, gap, cx) {
+  // shift: how far the list's top moved up since the last plan (Working is anchored at its bottom);
+  // rows, and whatever is applied with the key "head", start from where they were on screen.
+  plan(keys, gap, cx, shift = 0) {
     const pos = new Map();
     let y = 0;
     for (const k of keys) { pos.set(k, y); y += (this.h.get(k) ?? 56) + gap; }
     if (this.pos) for (const k of keys) {
       const was = this.pos.get(k);
       if (was === undefined) { this.off.set(k, Math.sign(this.enterDy) * ((this.h.get(k) ?? Math.abs(this.enterDy)) + gap)); this.fresh.add(k); }
-      else if (was !== pos.get(k)) this.off.set(k, was - pos.get(k));
+      else if (was - pos.get(k) + shift) this.off.set(k, was - pos.get(k) + shift);
     }
+    if (this.pos && shift) this.off.set("head", shift);
     this.pos = pos;
     if (this.off.size && !this.pending) {
       this.pending = true;
       cx.timer.after(30, (cx) => { this.off.clear(); this.fresh.clear(); this.pending = false; cx.notify(); });
     }
   }
+  // Moves `el` with an existing row, so the highlight stays on its card.
+  ride(el, key) {
+    const d = this.fresh.has(key) ? 0 : this.off.get(key) ?? 0;
+    return el.top(d).transition("top", d ? 1 : { duration: SLIDE_MS, easing: "ease-out" });
+  }
   apply(el, key) {
     const d = this.off.get(key) ?? 0;
     const fresh = this.fresh.has(key);
     return el.on_size_change((s) => { this.h.set(key, s.height); })
       .top(d).opacity(fresh ? 0 : 1)
-      .transition("top", d ? 1 : { duration: 340, easing: "ease-out" })
+      .transition("top", d ? 1 : { duration: SLIDE_MS, easing: "ease-out" })
       .transition("opacity", fresh ? 1 : { duration: 260, easing: "ease-out" });
   }
 }
+
+// Keeps the shown thread's card in view: when it changes (a key, a click, the needs-you pill, or the
+// thread arriving in this list) the list scrolls just enough to show it. scroll_to_item only takes a
+// direct child of the scroll area, so an invisible marker is laid over the card, as its second child.
+// It runs after 50 ms, once new rows are measured. zerdr-agents and zerdr-sidebar keep identical copies.
+class Reveal {
+  constructor() { this.scroll = ScrollHandle.new(); this.key = null; }
+  marker(slide, key, top, cx) {
+    const y = key != null ? slide.pos?.get(key) : undefined;
+    const now = y === undefined ? null : key;
+    if (now !== this.key) {
+      this.key = now;
+      if (now) cx.timer.after(50, (cx) => { this.scroll.scroll_to_item(1); cx.notify(); });
+    }
+    return div().absolute().left(0).w(1).top(top + (y ?? 0)).h(now ? (slide.h.get(key) ?? 0) + FADE_PX : 0);
+  }
+}
+// A list's bottom edge fades into `chrome` instead of cutting a card, which shows there is more. The
+// list ends in FADE_PX of padding, so its last card scrolls clear of the fade.
+const FADE_PX = 20;
+const edge = (color) => div().absolute().bottom(0).left(0).right(0).h(FADE_PX).child(globalThis.window.paint_path(
+  PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build(),
+  Background.linear_gradient(180, Background.stop(color + "00", 0), Background.stop(color, 1))).size_full());
 
 function elapsed(ms) {
   if (!ms) return "";
@@ -181,8 +216,8 @@ function elapsed(ms) {
 // zerdr-sidebar <-> zerdr-agents) settles instead of travelling: the old highlight fades where
 // it is (140 ms; across lists the other mod fades its own), the new one resolves at its row with a
 // 4 px drift from the side the old one was on (200 ms), and a 2 px accent stamp on its left edge
-// fades in (160 ms), holds, then fades out (600 ms). Only when the shown thread's own row moves
-// (the list reorders) does the highlight glide with it (280 ms). dir = +1 if the other list is
+// fades in (160 ms), holds, then fades out (600 ms). When the shown thread's own row moves (the list
+// reorders) the highlight is placed at once and rides its card there (Slide.ride). dir = +1 if the other list is
 // below, -1 if above. Positions come from Slide.pos.
 // Herdr animates from the last painted value, so: stage 1 is held 32 ms (long enough to paint),
 // each stage keeps its policies until the next (a re-render can't snap a fade), and the stamp and
@@ -194,7 +229,7 @@ class Glide {
     const t = theme();
     const y = key != null ? slide.pos?.get(key) : undefined;
     const on = y !== undefined;
-    let spec = { duration: 280, easing: "ease-out" }; // the shown row moved within its list
+    let spec = 1; // the shown row moved within its list: Slide.ride carries the highlight
     if (on) {
       const top = y + margin, h = slide.h.get(key) ?? this.h;
       if (this.drawn && (!this.was || key !== this.key)) { // a switch: arrive here
@@ -205,14 +240,13 @@ class Glide {
         this.stage = 1;
         at(2, 32, (cx) => cx.timer.after(700, (cx) => { if (this.arrival !== n) return; this.stage = 3; cx.notify();
           cx.timer.after(700, (cx) => { if (this.arrival !== n) return; this.stage = 4; this.ghost = null; cx.notify(); }); }));
-      } else if (!this.was) spec = 1; // first draw: in place
+      }
       this.top = top; this.h = h;
     }
     this.was = on; this.drawn = true; this.key = on ? key : null;
     const s = this.stage;
     let fade = on ? 1 : { duration: 140, easing: "ease-out" }; // leaving to the other list: fade in place
-    if (s === 1) spec = 1;
-    else if (s === 2 && on) { spec = { duration: 200, easing: "ease-out" }; fade = { duration: 180, easing: "ease-out" }; }
+    if (s === 2 && on) { spec = { duration: 200, easing: "ease-out" }; fade = { duration: 180, easing: "ease-out" }; }
     const stamp = (s === 1 || s === 2 || s === 3) && div().id(`glide-stamp-${this.arrival}`).absolute().left(0).top(8).w(2).h(Math.max(0, this.h - 16)).rounded(1).bg(t.accent)
       .opacity(s === 2 ? 1 : 0)
       .transition("opacity", s === 2 ? { duration: 160, easing: "ease-out" } : s === 3 ? { duration: 600, easing: "ease-in-out" } : 1);
@@ -234,6 +268,7 @@ export default class ThreadsAgents extends View {
     cx.timer.every(15000, (cx) => cx.notify());
     this.slide = new Slide(-53); // new rows drop one row (53 px) from above
     this.glide = new Glide(-1); // the threads list is above
+    this.reveal = new Reveal();
   }
 
   // The sidebar's markers (keep the two in step). A main row shows its thread's phase; a working sub-agent row shows
@@ -432,22 +467,44 @@ export default class ThreadsAgents extends View {
       ? out.map((r) => this.row(t, r))
       : [div().px(8).py(4).text_size(12).text_color(t.dim).child(shared("threads.q") ? "No working threads match." : "No agents working.")];
     // A hairline inset from the edges, then the section header in the threads list's style.
+    const key = out.find((r) => r.depth === 0 && r.tabId === focused()?.tab)?.key;
+    const rows = v_flex().relative().flex_none().w_full()
+      .child(this.slide.ride(div().id("glide-shift"), key).absolute().left(0).size_full().child(this.glide.el(this.slide, key, 0, SEL, cx)))
+      .children(body);
+    // Scrolls (and clips) only when capped: rows sliding down as the list shrinks start above its top.
+    const area = this.capped
+      ? v_flex().relative().flex_1().min_h(0)
+        .child(v_flex().id("agents-list").size_full().overflow_y_scrollbar().track_scroll(this.reveal.scroll)
+          .child(rows.pb(FADE_PX)).child(this.reveal.marker(this.slide, key, 0, cx)))
+        .child(edge(t.chrome))
+      : v_flex().flex_1().min_h(0).child(rows);
+    if (!this.capped) this.reveal.key = null; // capped again, it must reveal the shown card afresh
     return v_flex().relative().flex_1().min_h(0).px(8).pt(4).pb(6)
-      .child(div().absolute().top(0).left(16).right(16).h(1).bg(HAIR))
-      .child(h_flex().flex_none().h(26).mt(6).mb(2).px(8).gap(4).items_center().text_size(12).font_medium().text_color(t.idle)
+      .child(this.slide.apply(div().id("agents-hair"), "head").absolute().left(16).right(16).h(1).bg(HAIR))
+      .child(this.slide.apply(h_flex().id("agents-head"), "head").relative().flex_none().h(26).mt(6).mb(2).px(8).gap(4).items_center().text_size(12).font_medium().text_color(t.idle)
         .child(div().min_w(0).truncate().child("Working"))
         .child(div().flex_none().child(String(working))))
-      .child(v_flex().id("agents-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().relative().flex_none().w_full()
-          .child(this.glide.el(this.slide, out.find((r) => r.depth === 0 && r.tabId === focused()?.tab)?.key, 0, SEL, cx))
-          .children(body)));
+      .child(area);
   }
 
   // Size the block to its rows, clamped to capPx(); the list scrolls past that.
-  // Resize only when the clamped size changes, so a resize never re-triggers itself.
-  fit(out, listOnly) {
+  // Returns how far the block's top moved. It grows at once but shrinks only after the rows have slid
+  // (Slide, 340 ms), so rows on their way down are not cut off by the new top edge.
+  fit(out, listOnly, cx) {
     const rows = out.length ? out.reduce((n, r) => n + (r.depth === 0 ? CARD_PX : SUB_PX), 0) : SUB_PX;
-    const px = Math.min(capPx(), Math.max(listOnly ? 60 : MIN_PX, 38 + rows + 10 + (listOnly ? 0 : 53)));
+    const natural = Math.max(listOnly ? 60 : MIN_PX, 38 + rows + 10 + (listOnly ? 0 : 53));
+    const px = Math.min(capPx(), natural);
+    this.capped = natural > px;
+    const was = this.px ?? px;
+    this.px = px;
+    const n = px === was ? this.fits : (this.fits = (this.fits ?? 0) + 1); // a later change restarts the wait
+    if (px < was) cx.timer.after(SLIDE_MS + 50, (cx) => { if (this.fits === n) { this.resize(px); cx.notify(); } });
+    else if (px > was || this.sized === undefined) this.resize(px);
+    return px - was;
+  }
+
+  // Resize only when the size changes, so a resize never re-triggers itself.
+  resize(px) {
     const now = find(layout(), "agents")?.size?.px;
     if (px === this.sized) return;
     this.sized = px;
@@ -461,14 +518,24 @@ export default class ThreadsAgents extends View {
     const part = props()?.part;
     // Footer block (the dock layout): the status line, pinned to the sidebar's bottom.
     if (part === "footer") return v_flex().id("root").size_full().bg(t.chrome).justify_end().child(this.footer(t));
-    if (narrow()) return v_flex().id("root").size_full().bg(t.chrome).justify_end().when(part !== "list", (el) => el.child(this.footer(t)));
+    // The rail shows every thread in the threads block, so this one gives its height back.
+    if (narrow()) {
+      if (part === "list") { this.resize(60); this.px = this.sized = undefined; this.fits = (this.fits ?? 0) + 1; }
+      return v_flex().id("root").size_full().bg(t.chrome).justify_end().when(part !== "list", (el) => el.child(this.footer(t)));
+    }
     const { out, working } = this.rows(t);
     // Publish the drawn thread order so zerdr-sidebar.next/prev walk this panel as shown.
     const order = [...new Set(out.filter((r) => r.depth === 0).map((r) => r.tabId))];
     if (JSON.stringify(order) !== JSON.stringify(shared("agents.order") ?? [])) setShared("agents.order", order);
-    this.slide.plan(out.map((r) => r.key), 0, cx);
-    if (part === "list") { this.fit(out, true); return v_flex().id("root").size_full().bg(t.chrome).child(this.list(t, out, working, cx)); }
-    this.fit(out);
+    for (const r of out) this.slide.h.set(r.key, r.depth === 0 ? CARD_PX : SUB_PX); // fixed heights: a new row needs no measuring
+    const wasCapped = this.capped, shift = this.fit(out, part === "list", cx);
+    // The block's own move is animated only while every row fits. When the list starts or stops
+    // scrolling, rows go straight to their places: sliding, hidden ones would cross the header.
+    if (wasCapped !== this.capped) this.slide.reset();
+    this.slide.plan(out.map((r) => r.key), 0, cx, this.capped ? 0 : shift);
+    // Anchored to the footer at its target height, whatever height the block has while it catches up.
+    if (part === "list") return v_flex().id("root").relative().size_full().bg(t.chrome)
+      .child(v_flex().absolute().left(0).right(0).bottom(0).h(this.px).child(this.list(t, out, working, cx)));
     return v_flex().id("root").size_full().min_h(0).bg(t.chrome).child(this.list(t, out, working, cx)).child(this.footer(t));
   }
 }

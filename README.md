@@ -6,7 +6,7 @@
 
 ## What you get
 
-- **One card per thread, everywhere.** Each card has three lines: the project (`api / src` when the thread runs in a subfolder); the title and its state; the machine, time worked and the agent's logo. Working threads sit in their own Working list; the rest are grouped under their machine. The git branch is in the card's tooltip.
+- **One card per thread, everywhere.** Each card has three lines: the project (`api / src` when the thread runs in a subfolder); the title and its state; the machine, time worked and the agent's logo. Threads that need you come first, the rest are grouped under their machine, and working threads sit in their own Working list at the bottom. Long lists scroll separately, so neither pushes the other out. The git branch is in the card's tooltip.
 - **One marker per state.** Teal spinner = working, amber dot = needs you, green check = done. A thread you haven't opened yet gets a small blue dot, not a bolder title, so nothing shifts when you read it.
 - **Tiles you can tell apart.** A project gets a dark tile with its initial, in a colour fixed by its name, so it looks the same in every list. A machine gets a tile in its own colour (see [Name your machines](#name-your-machines)).
 - **A header that reports in.** The gradient at the top drifts while anything works, holds still when nothing does and turns amber when something needs you. The footer's "1 needs you →" takes you straight to that thread.

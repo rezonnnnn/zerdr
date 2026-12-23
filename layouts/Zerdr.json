@@ -18,13 +18,13 @@
           "window_drag": true
         },
         {
-          "id": "threads",
+          "id": "thread-list",
           "type": "block",
           "content": {
             "mod": "zerdr-sidebar"
           },
           "size": {
-            "px": 200
+            "weight": 1
           },
           "min": 60
         },
@@ -41,14 +41,6 @@
             "px": 150
           },
           "min": 60
-        },
-        {
-          "id": "sidebar-fill",
-          "type": "column",
-          "children": [],
-          "size": {
-            "weight": 1
-          }
         },
         {
           "id": "sidebar-foot",
