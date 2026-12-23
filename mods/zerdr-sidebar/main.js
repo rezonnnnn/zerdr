@@ -144,6 +144,16 @@ function footerBg(screen) {
   return shells ? { shells } : null;
 }
 
+// The branch zerdr-new-thread gives a new worktree. Only a name of this shape is ever replaced.
+const TEMP_BRANCH = /^thread-\d{6}-\d{6}$/;
+// A thread's title as a branch name ("Fix the login error" -> "fix-the-login-error"), cut after a
+// whole word at 40 characters. Empty when the title has no Latin letters or digits.
+function slug(title) {
+  const s = title.normalize("NFKD").replace(/[\u0300-\u036f'’"`]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return s.length <= 40 ? s : s.slice(0, 41).replace(/-[^-]*$/, "").slice(0, 40);
+}
+
 const PHASE_TIP = { working: "Working", agents: "Background work running", blocked: "Needs you", done: "All work done" };
 
 // Total time an agent has worked in a tab ("1h 12m"). herdr only gives the current run's start
@@ -303,7 +313,9 @@ export default class ThreadsSidebar extends View {
     cx.timer.every(60000, (cx) => { localStorage.setItem("worked", JSON.stringify(this.worked)); cx.notify(); });
     // Background work: every 8 s, read the visible screen of each agent whose turn is over.
     this.bg = {};
-    cx.timer.every(8000, (cx) => { this.scanBg(cx); this.scanRepos(cx); });
+    // The same tick finds repos inside projects, and names new worktrees' branches after their threads.
+    this.branchNext = new Map(); // "machine|branch" -> when to try it again (Infinity: settled)
+    cx.timer.every(8000, (cx) => { this.scanBg(cx); this.scanRepos(cx); this.nameBranches(cx); });
     this.scanBg(cx);
     this.scanRepos(cx);
     // keys.json: "zerdr-sidebar.next" / ".prev" walk the list exactly as it is drawn.
@@ -382,6 +394,56 @@ export default class ThreadsSidebar extends View {
         cx.notify();
       });
     }
+  }
+
+  // A new worktree starts on `thread-<date>-<time>`; once its agent has titled the thread, the branch
+  // takes that title. Only the branch: the folder keeps its name, since the agent runs in it. A
+  // pushed branch keeps its name too, so its remote copy and pull request still match.
+  nameBranches(cx) {
+    if (this.naming || checking()) return;
+    const all = panes(), todo = [];
+    for (const space of spaces()) for (const tab of space.tabs) {
+      if (tab.settled) continue;
+      const lead = all.find((p) => p.tab === tab.id && p.terminal && p.program?.agent);
+      if (!lead?.cwd || !TEMP_BRANCH.test(lead.branch ?? "")) continue;
+      const name = slug((tab.named ? telling(tab.name, lead.program) : null) ?? telling(lead.title, lead.program) ?? "");
+      // Some agents (Codex) title the terminal with its folder: that says nothing, so wait for a real title.
+      if (!name || /thread-\d{6}-\d{6}/.test(name) || name === slug(lead.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "")) continue;
+      const key = `${space.machine ?? ""}|${lead.branch}`;
+      if (Date.now() < (this.branchNext.get(key) ?? 0)) continue;
+      this.branchNext.set(key, Infinity);
+      todo.push({ key, old: lead.branch, name, at: { cwd: lead.cwd, on: space.machine } });
+    }
+    if (!todo.length) return;
+    this.naming = true;
+    cx.spawn(async () => {
+      // One at a time: two threads with the same title must not pick the same free name.
+      for (const b of todo) await this.nameBranch(b).catch((e) => {
+        this.branchNext.set(b.key, Date.now() + 60000); // a lock, a rebase or an unreachable machine passes
+        console.warn(`zerdr-sidebar: ${b.old} not renamed yet: ${e?.message ?? e}`);
+      });
+      this.naming = false;
+    });
+  }
+
+  async nameBranch({ old, name, at }) {
+    const git = async (...args) => {
+      const r = await exec("git", args, at);
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+      return r.stdout;
+    };
+    const rows = (await git("for-each-ref", "--format=%(refname) %(upstream)", "refs/heads", "refs/remotes")).toLowerCase()
+      .split(/\r?\n/).filter(Boolean).map((l) => l.split(" "));
+    const refs = rows.map(([ref]) => ref);
+    const own = rows.find(([ref]) => ref === `refs/heads/${old}`);
+    // Already renamed (another window), or pushed: under its own name, or another one it tracks.
+    if (!own || own[1] || refs.some((r) => r.startsWith("refs/remotes/") && r.endsWith(`/${old}`))) return;
+    // Taken: that branch here or on a remote, or a branch below it ("x/y" rules out "x").
+    const names = refs.map((r) => r.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""));
+    const taken = (n) => n === "head" || names.some((r) => r === n || r.startsWith(`${n}/`));
+    let next = name;
+    for (let n = 2; taken(next); n++) next = `${name}-${n}`;
+    await git("branch", "-m", old, next);
   }
 
   // Close finished runs and open new ones. A run ends when its agent's state changed (since),

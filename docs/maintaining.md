@@ -42,5 +42,6 @@ Mods cannot import from each other, so these copies are kept in step by hand. Ch
 | `machineColor`, `crumbs`, `nameCap`, `midCap` (the card's project line), `INDENT` (35) | `zerdr-sidebar`, `zerdr-agents` |
 | `Slide`, `Glide`, `Reveal`, `FADE_PX`, `edge` (row motion, scroll into view, the bottom fade) | `zerdr-sidebar`, `zerdr-agents` |
 | Card height | `ROW_PX` in `zerdr-sidebar` = `CARD_PX` in `zerdr-agents` (66) |
+| The new worktree's branch shape, `thread-<date>-<time>` | `addWorktree` in `zerdr-new-thread` makes it, `TEMP_BRANCH` in `zerdr-sidebar` matches it to rename it; out of step, branches silently keep the timestamp |
 | Shared-state keys (`threads.q`, `threads.px`, `threads.bg`, `threads.inside`, `threads.worked`, `projects`, `zerdr.machineNames`) | the mod that writes the key and every mod that reads it; `grep` the key name |
 | Key bindings | `keys.json`, the tooltips that name them (`zerdr-sidebar`, `zerdr-viz`), and the README's Keys table |

@@ -83,7 +83,8 @@ async function worktreesRoot(on) {
 // A new worktree on its own branch, from the project's last commit. Returns the folder to start in.
 async function addWorktree(repo, on) {
   const d = new Date(), two = (n) => String(n).padStart(2, "0");
-  // Named by the second: unique without asking, and a list of leftovers reads in order.
+  // Named by the second: unique without asking, and a list of leftovers reads in order. zerdr-sidebar
+  // renames the branch after the thread's title, and knows it by this shape (its TEMP_BRANCH).
   const branch = `thread-${two(d.getFullYear() % 100)}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
   const path = `${await worktreesRoot(on)}/${repo.name}/${branch}`;
   const r = await exec("git", ["worktree", "add", "-b", branch, path, "HEAD"], { cwd: repo.top, on, timeout: 600_000 });
